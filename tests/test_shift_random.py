@@ -125,15 +125,38 @@ class TestRandomShiftInFilterService:
             assert "01/05/2020" not in result.filtered_text
             assert "01/07/2020" not in result.filtered_text
 
-    def test_document_scope_shifts_each_date_on_its_own(self):
-        text = "Admitted 01/05/2020. Surgery 01/07/2020."
-        gaps = set()
-        for _ in range(20):
-            result = FilterService().filter(_policy(RANDOM), "ctx", "doc", text)
-            admitted, surgery = re.findall(r"\d{2}/\d{2}/\d{4}", result.filtered_text)
-            gaps.add(_numeric_days(admitted, surgery))
-        # Each date gets its own draw, so the 2 days between them do not survive every time.
-        assert gaps != {2}
+    def test_document_scope_moves_every_date_in_a_call_by_the_same_days(self):
+        text = "Seen 01/30/2020 and 01/31/2020. Discharged 2020-03-15."
+        result = FilterService().filter(_policy(RANDOM), "ctx", "doc", text)
+        jan30, jan31 = re.findall(r"\d{2}/\d{2}/\d{4}", result.filtered_text)
+        (discharged,) = re.findall(r"\d{4}-\d{2}-\d{2}", result.filtered_text)
+        move = _numeric_days("01/30/2020", jan30)
+        assert abs(move) >= MIN_RANDOM_SHIFT_DAYS
+        assert _numeric_days(jan30, jan31) == 1
+        assert _iso_days("2020-03-15", discharged) == move
+
+    def test_document_scope_draws_a_shift_for_each_call(self):
+        svc = InMemoryContextService()
+        service = FilterService(svc)
+        policy = _policy(RANDOM)
+        moves = set()
+        for i in range(20):
+            # A different date each time, so the context's token cache does not repeat a replacement.
+            original = (date(2021, 2, 1) + timedelta(days=i)).isoformat()
+            result = service.filter(policy, "ctx", f"doc-{i}", f"Seen {original}.")
+            (shifted,) = re.findall(r"\d{4}-\d{2}-\d{2}", result.filtered_text)
+            moves.add(_iso_days(original, shifted))
+        assert len(moves) > 1
+        # Nothing is kept in the context service under DOCUMENT.
+        assert svc.get("ctx", CONTEXT_SHIFT_KEY) is None
+
+    def test_document_state_keeps_the_first_shift(self):
+        from phileas.actions import DocumentState
+
+        document = DocumentState()
+        first = Strategy(RANDOM).get_replacement("date", "2021-02-28", "ctx", document=document)
+        second = Strategy(RANDOM).get_replacement("date", "2020-07-04", "ctx", document=document)
+        assert _iso_days("2021-02-28", first) == _iso_days("2020-07-04", second)
 
     def test_context_scope_moves_every_date_by_the_same_days(self):
         svc = InMemoryContextService()

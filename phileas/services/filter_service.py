@@ -28,6 +28,7 @@ from __future__ import annotations
 import re
 from typing import List, Tuple, Type
 
+from phileas.actions import DocumentState
 from phileas.catalog import get_catalog
 from phileas.models.filter_result import FilterResult
 from phileas.models.span import Span
@@ -121,6 +122,8 @@ class FilterService:
         """Apply the policy to *text* and return a :class:`FilterResult`."""
         # Drawn once per request, from its own random source, so it cannot change the output.
         review_sampled = review_sampler.is_selected(policy)
+        # Values kept for this call only, such as a DOCUMENT-scoped random date shift.
+        document = DocumentState()
 
         identifiers = policy.identifiers or {}
         spans: List[Span] = []
@@ -135,7 +138,7 @@ class FilterService:
                 continue
             strategies = self._strategies(_strategies_node(node, entity), policy)
             detected = filter_cls(node).detect(text, context)
-            spans.extend(self._apply_strategies(detected, strategies, node, context))
+            spans.extend(self._apply_strategies(detected, strategies, node, context, document))
 
         # Custom identifiers, dictionaries, and ph-eyes (list-valued sections).
         for field, filter_cls, strategies_field in _CUSTOM_SECTIONS:
@@ -144,7 +147,7 @@ class FilterService:
                     continue
                 strategies = self._strategies(node.get(strategies_field, []), policy)
                 detected = filter_cls(node).detect(text, context)
-                spans.extend(self._apply_strategies(detected, strategies, node, context))
+                spans.extend(self._apply_strategies(detected, strategies, node, context, document))
 
         # Policy-level allowlists: mark (but keep) matching spans as ignored.
         policy_ignored = set(policy.ignored)
@@ -221,6 +224,7 @@ class FilterService:
         strategies: List[Strategy],
         node: dict,
         context: str,
+        document: DocumentState | None = None,
     ) -> List[Span]:
         """Set each span's replacement from the first applicable strategy.
 
@@ -257,7 +261,7 @@ class FilterService:
                 cached
                 if cached is not None
                 else matched.get_replacement(
-                    span.filter_type, token, context, span.classification, self._context_service
+                    span.filter_type, token, context, span.classification, self._context_service, document
                 )
             )
             result.append(span)

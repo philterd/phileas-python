@@ -79,12 +79,15 @@ class Strategy:
         context: str = "",
         classification: str = "",
         context_service=None,
+        document=None,
     ) -> str:
         """Returns the replacement value for *token* under this strategy.
 
         *classification* is the span's label, used for ``%l`` in a redaction format.
         *context_service* holds values kept per context, such as a random date shift
-        with the ``CONTEXT`` scope.
+        with the ``CONTEXT`` scope, and *document*, a
+        :class:`phileas.actions.DocumentState`, values kept per filter call, such as
+        a random date shift with the ``DOCUMENT`` scope.
         """
         if self.map_replace is not None:
             replacement = self.map_replace.resolve(token, filter_type, context)
@@ -94,7 +97,7 @@ class Strategy:
                 self.map_replace.fallback, self.config, filter_type, token, classification
             )
         return get_replacement(
-            self.strategy, self.config, filter_type, token, classification, context, context_service
+            self.strategy, self.config, filter_type, token, classification, context, context_service, document
         )
 
     def to_dict(self) -> dict:

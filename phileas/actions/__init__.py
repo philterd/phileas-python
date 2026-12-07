@@ -24,8 +24,9 @@ A handler has the signature
 ``strategy`` is the catalog :class:`phisql.catalog.Strategy` (used to resolve
 argument field names), ``config`` is the strategy object from the policy JSON,
 and ``classification`` is the span's label (``%l`` in a redaction format).
-The ``SHIFT`` handler also takes the filter context and the context service, where
-it keeps a context's random date shift.
+The ``SHIFT`` handler also takes the filter context, the context service, where
+it keeps a context's random date shift, and the :class:`DocumentState` of the
+filter call, where it keeps the call's random date shift.
 
 Strategies that require externally-configured key material — ``ENCRYPT``
 (CRYPTO_REPLACE), ``FPE_ENCRYPT`` (FPE_ENCRYPT_REPLACE) — are not executed by
@@ -173,9 +174,28 @@ def _truncate_to_year(strategy, config, filter_type, token, classification=""):
 CONTEXT_SHIFT_KEY = "\0date-shift"
 
 
-def _shift(strategy, config, filter_type, token, classification="", context="", context_service=None):
+class DocumentState:
+    """Values kept for one filter call, such as its random date shift.
+
+    ``FilterService.filter`` makes one for each call, as Phileas (Java) does with
+    ``DocumentContextService.forDocument``.
+    """
+
+    def __init__(self) -> None:
+        self._date_shift_days: Optional[int] = None
+
+    def date_shift_days(self, supplier) -> int:
+        """Returns the call's random date shift, drawing it with *supplier* the first time."""
+        if self._date_shift_days is None:
+            self._date_shift_days = supplier()
+        return self._date_shift_days
+
+
+def _shift(
+    strategy, config, filter_type, token, classification="", context="", context_service=None, document=None
+):
     if _to_bool(config.get(_field(strategy, "random", "shiftRandom"))):
-        shifted = _random_shift(strategy, config, token, context, context_service)
+        shifted = _random_shift(strategy, config, token, context, context_service, document)
     else:
         years = _to_int(config.get(_field(strategy, "years", "shiftYears")))
         months = _to_int(config.get(_field(strategy, "months", "shiftMonths")))
@@ -184,16 +204,16 @@ def _shift(strategy, config, filter_type, token, classification="", context="", 
     return shifted if shifted is not None else _redact(strategy, config, filter_type, token, classification)
 
 
-def _random_shift(strategy, config, token, context, context_service) -> Optional[str]:
+def _random_shift(strategy, config, token, context, context_service, document) -> Optional[str]:
     """Shifts a date by a random amount; shiftDays, shiftMonths and shiftYears are ignored.
 
-    With the DOCUMENT scope (the default) each date gets its own shift. With the
-    CONTEXT scope the shift is drawn for the first date the context sees and kept in
-    the context as a number of days, so every date in the context moves by the same
-    number of days and keeps its order and the days between it and the others. Days
-    rather than months and years: adding a month moves January 30 and January 31
-    both to the end of February. Without a context service, each date gets its own
-    shift.
+    The shift is drawn for the first date the scope sees and kept as a number of
+    days, so every date in the scope moves by the same number of days and keeps its
+    order and the days between it and the others. With the CONTEXT scope it is kept
+    in the context service; with the DOCUMENT scope (the default), in the filter
+    call's *document*. Days rather than months and years: adding a month moves
+    January 30 and January 31 both to the end of February. Without the context
+    service or document the scope needs, each date gets its own shift, as in Java.
     """
     dt = parse_date(token)
     if dt is None:
@@ -203,6 +223,8 @@ def _random_shift(strategy, config, token, context, context_service) -> Optional
         days = int(context_service.compute_value_if_absent(
             context, CONTEXT_SHIFT_KEY, lambda: str(random_shift_days(dt))
         ))
+    elif document is not None:
+        days = document.date_shift_days(lambda: random_shift_days(dt))
     else:
         days = random_shift_days(dt)
     return shift_date(token, 0, 0, days)
@@ -287,12 +309,14 @@ def get_replacement(
     classification: str = "",
     context: str = "",
     context_service=None,
+    document: Optional[DocumentState] = None,
 ) -> str:
     """Computes the replacement for *token* under the strategy *phileas_enum*.
 
     *classification* is the span's label, used for ``%l`` in a redaction format.
-    *context* and *context_service* are passed to the strategies that keep a value
-    per context: ``SHIFT`` keeps a context's random date shift there.
+    *context*, *context_service* and *document* are passed to the strategies that
+    keep a value per context or per filter call: ``SHIFT`` keeps its random date
+    shift there.
 
     Raises ValueError if the enum is not a catalog strategy this engine
     implements.
@@ -302,5 +326,5 @@ def get_replacement(
         raise ValueError(f"Unsupported or unknown redaction strategy: {phileas_enum!r}")
     strategy, handler = entry
     if handler is _shift:
-        return _shift(strategy, config, filter_type, token, classification, context, context_service)
+        return _shift(strategy, config, filter_type, token, classification, context, context_service, document)
     return handler(strategy, config, filter_type, token, classification)

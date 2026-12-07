@@ -253,9 +253,9 @@ Return a default `Strategy` (the `REDACT` strategy).
 
 Return `True` if this strategy's `condition` expression is satisfied for the given `token`, `context`, and `confidence` (a strategy with no condition always returns `True`).
 
-#### `get_replacement(filter_type, token, context="", classification="", context_service=None) -> str`
+#### `get_replacement(filter_type, token, context="", classification="", context_service=None, document=None) -> str`
 
-Return the replacement string for `token` based on the configured strategy. `classification` is the span's label, used for `%l` in a redaction format. `context_service` holds values kept per context: `SHIFT` with `shiftRandom` and the `CONTEXT` scope keeps the context's random date shift there. Without one, each date gets its own shift.
+Return the replacement string for `token` based on the configured strategy. `classification` is the span's label, used for `%l` in a redaction format. `context_service` holds values kept per context: `SHIFT` with `shiftRandom` and the `CONTEXT` scope keeps the context's random date shift there. `document`, a `phileas.actions.DocumentState`, holds values kept for one filter call: `SHIFT` with `shiftRandom` and the `DOCUMENT` scope keeps the call's random date shift there. `FilterService.filter()` makes one for each call. Without the one the scope needs, each date gets its own shift.
 
 ---
 
