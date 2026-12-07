@@ -106,10 +106,10 @@ class TestSchemaValidation:
 
         return policy_schema.get_schema_dict()
 
-    def test_schema_version_is_1_2_0(self):
+    def test_schema_version_is_1_4_0(self):
         from phisql import policy_schema
 
-        assert policy_schema.SUPPORTED_SCHEMA_VERSION == "1.2.0"
+        assert policy_schema.SUPPORTED_SCHEMA_VERSION == "1.4.0"
 
     def test_colour_is_declared_on_the_strategy_definitions(self):
         defs = self._schema()["$defs"]
