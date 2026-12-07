@@ -296,7 +296,7 @@ Detects dates in several common formats:
 - `Month DD, YYYY` (e.g. `January 15, 1990`)
 - `DD Month YYYY` (e.g. `15 January 1990`)
 
-A month may be spelled out or abbreviated to its first three letters (`Jan`, `Feb`, `Mar`, `Apr`, `May`, `Jun`, `Jul`, `Aug`, `Sep`, `Oct`, `Nov`, `Dec`), and September also to `Sept`, with or without a period and in any case: `Sep 10, 1950`, `Sept. 10 1950`, `10 Sep 1950`. A word that only begins with a month, such as `Marble` or `Septic`, is not read as one. `SHIFT` writes a shifted date with the month abbreviated if it was, as in Phileas (Java): `Sep. 30, 2020` shifted by one month is `Oct. 30, 2020`.
+A month may be spelled out or abbreviated to its first three letters (`Jan`, `Feb`, `Mar`, `Apr`, `May`, `Jun`, `Jul`, `Aug`, `Sep`, `Oct`, `Nov`, `Dec`), and September also to `Sept`, with or without a period and in any case: `Sep 10, 1950`, `Sept. 10 1950`, `10 Sep 1950`. A word that only begins with a month, such as `Marble` or `Septic`, is not read as one. `SHIFT` writes a shifted date's month the way the original was written, as in Phileas (Java): abbreviated if it was (`Sep. 30, 2020` shifted by one month is `Oct. 30, 2020`), and in upper or lower case if it was (`MARCH 5, 2020` becomes `APRIL 5, 2020`).
 
 A month and year with no day, such as `Sep 2020` or `September 2020`, is not detected yet. That is tracked in [#110](https://github.com/philterd/phileas-python/issues/110).
 
