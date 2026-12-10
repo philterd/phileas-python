@@ -360,6 +360,8 @@ policy = Policy.from_dict({
 })
 ```
 
+An ignored value is left in the text, but a value another filter finds inside it, or partly overlapping it, is still replaced. With `https://intranet.example.com/.*` in `ignoredPatterns` and the `url` and `ssn` filters enabled, `https://intranet.example.com/?ssn=123-45-6789` becomes `https://intranet.example.com/?ssn={{{REDACTED-ssn}}}`. To keep the inner value too, ignore it as well.
+
 ## ph-eye integration
 
 [ph-eye](https://github.com/philterd/ph-eye) is a standalone NER service that phileas-python can call to detect named entities such as person names. Alternatively, phileas-python can perform local on-device inference using [GLiNER](https://github.com/urchade/GLiNER) when `modelPath` points at a local model directory. When `modelPath` is set, detection runs on-device and no remote endpoint is called.

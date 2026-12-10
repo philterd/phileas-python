@@ -282,6 +282,83 @@ class TestPolicyIgnored:
         assert all(not s.ignored for s in r.spans)
 
 
+_REDACT = [{"strategy": "REDACT"}]
+_SSN = {"ssnFilterStrategies": _REDACT}
+_ACCOUNT = {"classification": "account", "pattern": r"ACCT \d{3}-\d{2}-\d{4}",
+            "identifierFilterStrategies": _REDACT}
+_ACCOUNT_TEXT = "Account ACCT 123-45-6789 is closed."
+_IGNORED_TERM = {"ignored": [{"terms": ["ACCT 123-45-6789"]}]}
+_IGNORED_PATTERN = {"ignoredPatterns": [{"pattern": r"ACCT \d{3}-\d{2}-\d{4}"}]}
+
+
+class TestPolicyIgnoredOverlap:
+    """A span ignored by the policy does not hide an overlapping span of another filter."""
+
+    @pytest.mark.parametrize("ignored", [_IGNORED_TERM, _IGNORED_PATTERN])
+    def test_value_inside_an_ignored_span_is_replaced(self, ignored):
+        r = run({"ssn": _SSN, "identifiers": [_ACCOUNT]}, _ACCOUNT_TEXT, policy_extra=ignored)
+        assert r.filtered_text == "Account ACCT {{{REDACTED-ssn}}} is closed."
+        assert [(s.filter_type, s.ignored) for s in r.spans] == [("ssn", False)]
+
+    @pytest.mark.parametrize("ignored", [_IGNORED_TERM, _IGNORED_PATTERN])
+    def test_ignored_span_is_still_not_replaced(self, ignored):
+        r = run({"identifiers": [_ACCOUNT]}, _ACCOUNT_TEXT, policy_extra=ignored)
+        assert r.filtered_text == _ACCOUNT_TEXT
+        assert [(s.filter_type, s.ignored) for s in r.spans] == [("account", True)]
+
+    def test_values_inside_an_ignored_url_are_replaced(self):
+        r = run({"url": {"urlFilterStrategies": _REDACT}, "ssn": _SSN,
+                 "emailAddress": {"emailAddressFilterStrategies": _REDACT}},
+                "See https://intranet.example.com/chart/jane@example.com?ssn=123-45-6789 today",
+                policy_extra={"ignoredPatterns": [{"pattern": r"https://intranet\.example\.com/.*"}]})
+        assert r.filtered_text == (
+            "See https://intranet.example.com/chart/{{{REDACTED-email-address}}}?ssn={{{REDACTED-ssn}}} today")
+
+    def test_custom_identifiers_without_a_classification_are_separate_filters(self):
+        identifiers = [{"pattern": r"ACCT \d{3}-\d{2}-\d{4}", "identifierFilterStrategies": _REDACT},
+                       {"pattern": r"\d{3}-\d{2}-\d{4}", "identifierFilterStrategies": _REDACT}]
+        r = run({"identifiers": identifiers}, _ACCOUNT_TEXT, policy_extra=_IGNORED_TERM)
+        assert r.filtered_text == "Account ACCT {{{REDACTED-pattern}}} is closed."
+
+    def test_ignored_span_hides_a_shorter_span_of_its_own_filter(self):
+        # Ignoring "New York City" leaves all of it, not "{{{REDACTED-city}}} City".
+        dictionary = {"classification": "city", "terms": ["New York", "New York City"],
+                      "customFilterStrategies": _REDACT}
+        r = run({"dictionaries": [dictionary]}, "From New York City to New York.",
+                policy_extra={"ignored": [{"terms": ["New York City"]}]})
+        assert r.filtered_text == "From New York City to {{{REDACTED-city}}}."
+
+
+class TestResolveOverlappingSpans:
+    @staticmethod
+    def _ignored(start, end, confidence, filter_type):
+        span = _mk_span(start, end, confidence, filter_type)
+        span.ignored = True
+        return span
+
+    def test_without_ignored_spans_the_ranking_is_unchanged(self):
+        a = _mk_span(0, 5, 0.9, "A")
+        b = _mk_span(2, 10, 0.5, "B")
+        c = _mk_span(9, 12, 0.9, "C")
+        assert Span.resolve_overlapping_spans([[a], [b], [c]]) == Span.drop_overlapping_spans([a, b, c]) == [b]
+
+    def test_longer_span_still_wins_over_an_ignored_span(self):
+        longer = _mk_span(0, 12, 0.5, "longer")
+        assert Span.resolve_overlapping_spans([[self._ignored(2, 8, 0.9, "x")], [longer]]) == [longer]
+
+    def test_partly_overlapped_ignored_span_is_dropped(self):
+        other = _mk_span(8, 12, 0.5, "other")
+        assert Span.resolve_overlapping_spans([[self._ignored(0, 10, 0.9, "x")], [other]]) == [other]
+
+    def test_overlapping_ignored_spans_keep_one(self):
+        first = self._ignored(0, 10, 0.9, "first")
+        assert Span.resolve_overlapping_spans([[self._ignored(0, 10, 0.5, "second")], [first]]) == [first]
+
+    def test_no_spans(self):
+        assert Span.resolve_overlapping_spans([]) == []
+        assert Span.resolve_overlapping_spans([[], []]) == []
+
+
 # --------------------------------------------------------------------------
 # Node enable/disable and default strategy.
 # --------------------------------------------------------------------------
