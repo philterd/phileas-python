@@ -202,6 +202,10 @@ Return `True` if this span overlaps with `other`.
 
 Given a list of spans, remove overlapping ones, as Phileas (Java) does: the longest span is kept, then the one with the highest confidence, then the one that starts first. Returns a new list sorted by `character_start`.
 
+#### `Span.resolve_overlapping_spans(spans_by_filter)` *(static)*
+
+Given one list of spans for each filter, remove overlapping spans as `drop_overlapping_spans` does, except that an ignored span does not hide a span of another filter, as in Phileas (Java). An ignored span still hides a lower-ranked span of its own filter, and is returned only where it overlaps no span that is replaced. `FilterService` uses this.
+
 ---
 
 ## Strategy
