@@ -56,7 +56,7 @@ class TestActions:
         assert out == hashlib.sha256(b"123-45-6789").hexdigest()
 
     def test_last_4(self):
-        assert replace({"strategy": "LAST_4"}, "cc", "4111111111111111") == "************1111"
+        assert replace({"strategy": "LAST_4"}, "cc", "4111111111111111") == "1111"
         assert replace({"strategy": "LAST_4"}, "cc", "12") == "{{{REDACTED-cc}}}"
 
     def test_truncate(self):

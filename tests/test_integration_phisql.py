@@ -46,7 +46,7 @@ class TestPhiSQLIntegration:
         assert "123-45-6789" not in out
         assert "{{{REDACTED-email-address}}}" in out
         assert "01/15/2020" in out          # SHIFT(days=10)
-        assert "************1111" in out      # LAST_4
+        assert "card 1111." in out            # LAST_4 keeps only the last four
 
     def test_redact_with_condition_met(self):
         # PhiSQL compiles WHERE to the singular `condition` key; regex spans have
