@@ -10,7 +10,7 @@ The table below lists every supported filter, the policy key used to enable it, 
 | `emailAddress` | `email-address` | `user@example.com` |
 | `creditCard` | `credit-card` | `4111 1111 1111 1111`, `5500-0000-0000-0004` |
 | `ssn` | `ssn` | `123-45-6789`, `123 45 6789` |
-| `ein` | `ein` | `12-3456789` |
+| `ein` | `ein` | `12-3456789`, `EIN 12 3456789`, `EIN 123456789` |
 | `phoneNumber` | `phone-number` | `(555) 867-5309`, `555.867.5309`, `+44 20 7946 0958` |
 | `ipAddress` | `ip-address` | `192.168.1.1`, `2001:db8::1` |
 | `url` | `url` | `https://www.example.com/path?q=1` |
@@ -131,7 +131,7 @@ The `NN-NNNNNNN` form is an EIN, not an SSN. Enable the [`ein`](#ein) filter to 
 
 ## ein
 
-Detects US Employer Identification Numbers (EINs, the federal tax ID) in the canonical `NN-NNNNNNN` form.
+Detects US Employer Identification Numbers (EINs, the federal tax ID) in the canonical `NN-NNNNNNN` form, and in the spaced `NN NNNNNNN` and unseparated nine-digit forms when a cue word is right before the number.
 
 ```python
 "identifiers": {
@@ -141,7 +141,7 @@ Detects US Employer Identification Numbers (EINs, the federal tax ID) in the can
 }
 ```
 
-Only the hyphenated form is matched. A bare nine-digit run is left to the `ssn` filter, since the two are indistinguishable without the hyphen; the hyphen position is what separates them (an EIN hyphenates after the second digit, an SSN after the third and fifth). Both filters can be enabled together — each claims its own form.
+The hyphenated form needs no cue. The spaced and unseparated forms are matched only when one of the cue words `EIN`, `FEIN`, `Employer Identification Number`, `Tax ID`, or `TIN` is right before the number, as in `EIN 82 1234567`, `Tax ID 82 1234567`, and `EIN 821234567`. Without a cue, a bare nine-digit run is left to the `ssn` filter, since the two are indistinguishable without the hyphen; the hyphen position is what separates them (an EIN hyphenates after the second digit, an SSN after the third and fifth). A nine-digit number after an SSN cue is reported as an SSN when both filters are enabled. The cue words are the same as in Phileas (Java) and phileas-dotnet.
 
 ### onlyValidPrefixes
 
