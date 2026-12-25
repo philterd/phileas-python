@@ -19,30 +19,38 @@ policy JSON, and the JSON field each argument maps to) is owned by the PhiSQL
 catalog and reached through :mod:`phileas.catalog`. This module owns the
 *behavior*: one handler per strategy, keyed by the catalog's ``phileas_enum``.
 
-A handler has the signature ``(strategy, config, filter_type, token) -> str``
-where ``strategy`` is the catalog :class:`phisql.catalog.Strategy` (used to
-resolve argument field names) and ``config`` is the strategy object from the
-policy JSON.
+A handler has the signature
+``(strategy, config, filter_type, token, classification) -> str`` where
+``strategy`` is the catalog :class:`phisql.catalog.Strategy` (used to resolve
+argument field names), ``config`` is the strategy object from the policy JSON,
+and ``classification`` is the span's label (``%l`` in a redaction format).
+The ``SHIFT`` handler also takes the filter context, the context service, where
+it keeps a context's random date shift, and the :class:`DocumentState` of the
+filter call, where it keeps the call's random date shift.
 
 Strategies that require externally-configured key material — ``ENCRYPT``
-(CRYPTO_REPLACE), ``FPE_ENCRYPT`` (FPE_ENCRYPT_REPLACE) — and the time-relative
-``RELATIVE`` strategy are not executed by this reference engine; they emit a
-stable marker (ENCRYPT/FPE) or pass the value through unchanged (RELATIVE).
+(CRYPTO_REPLACE), ``FPE_ENCRYPT`` (FPE_ENCRYPT_REPLACE) — are not executed by
+this reference engine; they emit a stable marker.
+
+A handler never returns the original token: when a strategy cannot be applied
+to a value (an unparseable date, a value too short to reduce, a filter type
+with no anonymization service) the value is redacted instead.
 """
 
 from __future__ import annotations
 
 import hashlib
+from datetime import date
 from typing import Callable, Dict, Optional, Tuple
 
 from phisql.catalog import Strategy
 
 from phileas.catalog import get_catalog
-from .date_ops import shift_date, truncate_to_year
+from .date_ops import parse_date, random_shift_days, relative_date, shift_date, truncate_to_year
 
 DEFAULT_REDACTION_FORMAT = "{{{REDACTED-%t}}}"
 
-Action = Callable[[Optional[Strategy], dict, str, str], str]
+Action = Callable[[Optional[Strategy], dict, str, str, str], str]
 
 
 def _field(strategy: Optional[Strategy], arg_name: str, default: str) -> str:
@@ -59,6 +67,12 @@ def _to_int(value, default: int = 0) -> int:
         return int(value)
     except (TypeError, ValueError):
         return default
+
+
+def _to_bool(value) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return bool(value)
 
 
 def _mask_length(value, default: int) -> int:
@@ -81,75 +95,160 @@ def _mask_length(value, default: int) -> int:
 # --- Action handlers (keyed below by PhiSQL keyword) -------------------------
 
 
-def _redact(strategy, config, filter_type, token):
+def _redact(strategy, config, filter_type, token, classification=""):
+    # Literal substitutions, in the same order as Phileas (Java): %t is the filter
+    # type, %l the classification (empty when there is none), and %v the value.
     fmt = config.get(_field(strategy, "format", "redactionFormat")) or DEFAULT_REDACTION_FORMAT
-    return fmt.replace("%t", filter_type)
+    return fmt.replace("%t", filter_type).replace("%l", classification or "").replace("%v", token)
 
 
-def _mask(strategy, config, filter_type, token):
+def _mask(strategy, config, filter_type, token, classification=""):
     mask_char = config.get(_field(strategy, "mask_char", "maskCharacter")) or "*"
     length = _mask_length(config.get(_field(strategy, "mask_length", "maskLength")), len(token))
     return mask_char * length
 
 
-def _random_replace(strategy, config, filter_type, token):
+def _random_replace(strategy, config, filter_type, token, classification=""):
     from phileas.services.anonymization import get_anonymization_service
 
     service = get_anonymization_service(filter_type)
-    return service.anonymize(token) if service is not None else token
+    if service is None:
+        return _redact(strategy, config, filter_type, token, classification)
+    return service.anonymize(token)
 
 
-def _static_replace(strategy, config, filter_type, token):
+def _static_replace(strategy, config, filter_type, token, classification=""):
     return config.get(_field(strategy, "value", "staticReplacement"), "")
 
 
-def _encrypt(strategy, config, filter_type, token):
+def _encrypt(strategy, config, filter_type, token, classification=""):
     # CRYPTO_REPLACE needs a key configured via PhiSQL "CONFIGURE CRYPTO"; this
     # reference engine does not perform encryption and emits a stable marker.
     return "{{{ENCRYPTED-%t}}}".replace("%t", filter_type)
 
 
-def _fpe_encrypt(strategy, config, filter_type, token):
+def _fpe_encrypt(strategy, config, filter_type, token, classification=""):
     # FPE_ENCRYPT_REPLACE needs a key + tweak configured via "CONFIGURE FPE".
     return "{{{FPE-ENCRYPTED-%t}}}".replace("%t", filter_type)
 
 
-def _hash_sha256(strategy, config, filter_type, token):
+def _hash_sha256(strategy, config, filter_type, token, classification=""):
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def _last_4(strategy, config, filter_type, token):
-    return "*" * (len(token) - 4) + token[-4:] if len(token) > 4 else token
+def _last_4(strategy, config, filter_type, token, classification=""):
+    # Four characters or fewer would be revealed whole.
+    if len(token) <= 4:
+        return _redact(strategy, config, filter_type, token, classification)
+    return "*" * (len(token) - 4) + token[-4:]
 
 
-def _truncate(strategy, config, filter_type, token):
-    return token[:4] if len(token) > 4 else token
+def _truncate(strategy, config, filter_type, token, classification=""):
+    # Same as Phileas (Java): keep truncateLeaveCharacters (default 4, at least 1) at the
+    # truncateDirection end (default LEADING) and put truncateCharacter (default *) in place of
+    # each removed character. At most length - 1 characters are kept, so abcd becomes abc*.
+    leave = max(_to_int(config.get("truncateLeaveCharacters"), 4), 1)
+    character = config.get("truncateCharacter")
+    if character is None:
+        character = "*"
+    leading = str(config.get("truncateDirection") or "LEADING").upper() == "LEADING"
+    if filter_type == "zip-code":
+        # A ZIP code is truncated to its five digits, keeping 1 to 4 of them: 90210-0110 with
+        # 2 becomes 90***.
+        token = token[:5]
+        leave = min(leave, 4)
+    leave = min(leave, max(len(token) - 1, 0))
+    removed = character * (len(token) - leave)
+    if leading:
+        return token[:leave] + removed
+    return removed + token[len(token) - leave:]
 
 
-def _truncate_to_year(strategy, config, filter_type, token):
-    return truncate_to_year(token)
+def _truncate_to_year(strategy, config, filter_type, token, classification=""):
+    year = truncate_to_year(token)
+    return year if year is not None else _redact(strategy, config, filter_type, token, classification)
 
 
-def _shift(strategy, config, filter_type, token):
-    years = _to_int(config.get(_field(strategy, "years", "shiftYears")))
-    months = _to_int(config.get(_field(strategy, "months", "shiftMonths")))
-    days = _to_int(config.get(_field(strategy, "days", "shiftDays")))
-    return shift_date(token, years, months, days)
+# The context value that holds a context's random date shift, in days. A detected
+# token cannot contain a NUL character, so the key cannot collide with a token.
+CONTEXT_SHIFT_KEY = "\0date-shift"
 
 
-def _relative(strategy, config, filter_type, token):
-    # RELATIVE expresses a date relative to "now"; not implemented deterministically.
-    return token
+class DocumentState:
+    """Values kept for one filter call, such as its random date shift.
+
+    ``FilterService.filter`` makes one for each call, as Phileas (Java) does with
+    ``DocumentContextService.forDocument``.
+    """
+
+    def __init__(self) -> None:
+        self._date_shift_days: Optional[int] = None
+
+    def date_shift_days(self, supplier) -> int:
+        """Returns the call's random date shift, drawing it with *supplier* the first time."""
+        if self._date_shift_days is None:
+            self._date_shift_days = supplier()
+        return self._date_shift_days
 
 
-def _abbreviate(strategy, config, filter_type, token):
+def _shift(
+    strategy, config, filter_type, token, classification="", context="", context_service=None, document=None
+):
+    if _to_bool(config.get(_field(strategy, "random", "shiftRandom"))):
+        shifted = _random_shift(strategy, config, token, context, context_service, document)
+    else:
+        years = _to_int(config.get(_field(strategy, "years", "shiftYears")))
+        months = _to_int(config.get(_field(strategy, "months", "shiftMonths")))
+        days = _to_int(config.get(_field(strategy, "days", "shiftDays")))
+        shifted = shift_date(token, years, months, days)
+    return shifted if shifted is not None else _redact(strategy, config, filter_type, token, classification)
+
+
+def _random_shift(strategy, config, token, context, context_service, document) -> Optional[str]:
+    """Shifts a date by a random amount; shiftDays, shiftMonths and shiftYears are ignored.
+
+    The shift is drawn for the first date the scope sees and kept as a number of
+    days, so every date in the scope moves by the same number of days and keeps its
+    order and the days between it and the others. With the CONTEXT scope it is kept
+    in the context service; with the DOCUMENT scope (the default), in the filter
+    call's *document*. Days rather than months and years: adding a month moves
+    January 30 and January 31 both to the end of February. Without the context
+    service or document the scope needs, each date gets its own shift, as in Java.
+    """
+    dt = parse_date(token)
+    if dt is None:
+        return None
+    scope = str(config.get(_field(strategy, "scope", "replacementScope")) or "").upper()
+    if scope == "CONTEXT" and context_service is not None:
+        days = int(context_service.compute_value_if_absent(
+            context, CONTEXT_SHIFT_KEY, lambda: str(random_shift_days(dt))
+        ))
+    elif document is not None:
+        days = document.date_shift_days(lambda: random_shift_days(dt))
+    else:
+        days = random_shift_days(dt)
+    return shift_date(token, 0, 0, days)
+
+
+def _today() -> date:
+    return date.today()
+
+
+def _relative(strategy, config, filter_type, token, classification=""):
+    # Future dates are redacted unless futureDates is set, as in the Java engine.
+    future_dates = _to_bool(config.get(_field(strategy, "futureDates", "futureDates")))
+    relative = relative_date(token, _today(), future_dates)
+    return relative if relative is not None else _redact(strategy, config, filter_type, token, classification)
+
+
+def _abbreviate(strategy, config, filter_type, token, classification=""):
     return "".join(word[0].upper() for word in token.split() if word)
 
 
 # PhiSQL keyword -> handler. Keys are catalog keywords; the registry below is
 # re-keyed by the catalog's phileas_enum so policy JSON (which uses the enum)
 # dispatches correctly.
-def _map_replace(strategy, config, filter_type, token):
+def _map_replace(strategy, config, filter_type, token, classification=""):
     """The inline table, then the fallback.
 
     Reached by a direct call; FilterService resolves through Strategy, which can
@@ -161,7 +260,7 @@ def _map_replace(strategy, config, filter_type, token):
     replacement = resolver.resolve(token, filter_type)
     if replacement is not None:
         return replacement
-    return get_replacement(resolver.fallback, config, filter_type, token)
+    return get_replacement(resolver.fallback, config, filter_type, token, classification)
 
 
 _HANDLERS: Dict[str, Action] = {
@@ -202,8 +301,22 @@ def is_known(phileas_enum: str) -> bool:
     return phileas_enum in _get_registry()
 
 
-def get_replacement(phileas_enum: str, config: dict, filter_type: str, token: str) -> str:
+def get_replacement(
+    phileas_enum: str,
+    config: dict,
+    filter_type: str,
+    token: str,
+    classification: str = "",
+    context: str = "",
+    context_service=None,
+    document: Optional[DocumentState] = None,
+) -> str:
     """Computes the replacement for *token* under the strategy *phileas_enum*.
+
+    *classification* is the span's label, used for ``%l`` in a redaction format.
+    *context*, *context_service* and *document* are passed to the strategies that
+    keep a value per context or per filter call: ``SHIFT`` keeps its random date
+    shift there.
 
     Raises ValueError if the enum is not a catalog strategy this engine
     implements.
@@ -212,4 +325,6 @@ def get_replacement(phileas_enum: str, config: dict, filter_type: str, token: st
     if entry is None:
         raise ValueError(f"Unsupported or unknown redaction strategy: {phileas_enum!r}")
     strategy, handler = entry
-    return handler(strategy, config, filter_type, token)
+    if handler is _shift:
+        return _shift(strategy, config, filter_type, token, classification, context, context_service, document)
+    return handler(strategy, config, filter_type, token, classification)

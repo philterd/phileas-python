@@ -26,7 +26,7 @@ ignoredPatterns:
 | `identifiers` | object | Map of filter keys to their configuration |
 | `ignored` | array of strings | Terms that are never replaced, regardless of the filter that matched them |
 | `ignoredPatterns` | array of regex strings | Regex patterns whose full matches are never replaced |
-| `config` | object | Policy-wide settings. Preserved on load and save; see [Analysis settings](#analysis-settings) |
+| `config` | object | Policy-wide settings. Preserved on load and save; see [Analysis settings](#analysis-settings) and [Review sampling](#review-sampling) |
 | `generators` | object | Named replacement generators used by `MAP_REPLACE` |
 
 !!! note "Catalog-derived field names"
@@ -52,7 +52,31 @@ where it is disabled globally.
     Both are parsed, exposed as `policy.span_disambiguation` and `policy.identification`, and
     written back out unchanged, so a policy shared with the Java engine keeps its meaning.
 
-The rest of `config` — `splitting`, `pdf`, `postFilters` — is likewise preserved verbatim
+### Review sampling
+
+A policy can select a share of filter requests for human spot review, so a person can check
+whole documents for values that were not detected:
+
+```yaml
+config:
+  review:
+    samplingRate: 0.10
+```
+
+`samplingRate` is the probability, from `0.0` to `1.0`, that a request is selected. The default
+is `0.0`, which selects none; `1.0` selects every request. A request is selected when a value
+drawn uniformly from [0, 1) is below the rate. The draw is made once per call to
+`FilterService.filter()`, and no count is kept between calls, so the share selected converges on
+the rate but is not exact over a small number of requests. A rate outside `0.0` to `1.0`, or one
+that is not a number, raises `ValueError` when the policy is loaded. The rate is available as
+`policy.review_sampling_rate`. In PhiSQL, `CONFIGURE REVIEW (samplingRate = 0.10);` compiles to
+this setting.
+
+Selection does not change the redacted output. It is reported as `FilterResult.review_sampled`
+(`reviewSampled` in Phileas (Java)). What to do with a selected request, such as queuing it for a
+reviewer, is up to the application.
+
+The rest of `config` (`splitting`, `pdf`, `postFilters`) is likewise preserved verbatim
 rather than dropped, though this engine does not read it.
 
 ## Loading a policy
@@ -113,14 +137,14 @@ The set of valid strategies comes from the PhiSQL catalog. The `strategy` value 
 | `FPE_ENCRYPT_REPLACE` | `FPE_ENCRYPT` | Format-preserving encryption (requires an externally-configured key); emits a stable marker in this engine | `{{{ENCRYPTED-ssn}}}` |
 | `HASH_SHA256_REPLACE` | `HASH_SHA256` | Replace with the SHA-256 hex digest of the matched value | `a665a4592...` |
 | `LAST_4` | `LAST_4` | Mask all but the last 4 characters | `****6789` |
-| `TRUNCATE` | `TRUNCATE` | Keep only the first 4 characters | `john***` |
+| `TRUNCATE` | `TRUNCATE` | Keep `truncateLeaveCharacters` characters (default 4) at one end and replace the rest with `truncateCharacter` | `john****` |
 | `TRUNCATE_TO_YEAR` | `TRUNCATE_TO_YEAR` | Reduce a detected date to just its year | `1990` |
-| `SHIFT` | `SHIFT` | Shift a detected date by a configurable number of years/months/days | `01/20/1995` |
-| `RELATIVE` | `RELATIVE` | Pass the value through unchanged | `123-45-6789` |
+| `SHIFT` | `SHIFT` | Shift a detected date by a configurable number of years/months/days, or by a random amount with `shiftRandom` | `01/20/1995` |
+| `RELATIVE` | `RELATIVE` | Express a detected date relative to the current date; future dates are redacted unless `futureDates` is `true` | `3 years 2 months ago` |
 | `ABBREVIATE` | `ABBREVIATE` | Replace with the initials of each word | `J. S.` |
 | `MAP_REPLACE` | `MAP_REPLACE` | Replace from a lookup table, falling back to a generator and then to `fallbackStrategy` | `Joe's Ice Cream Shop` |
 
-`CRYPTO_REPLACE` and `FPE_ENCRYPT_REPLACE` require an externally-configured key and emit a stable marker in this engine. `RELATIVE` passes the value through unchanged.
+`CRYPTO_REPLACE` and `FPE_ENCRYPT_REPLACE` require an externally-configured key and emit a stable marker in this engine. A strategy never leaves the detected value in place: when it cannot be applied (an unrecognized or future date under `RELATIVE`, an unrecognized date under `SHIFT` or `TRUNCATE_TO_YEAR`, a value of 4 characters or fewer under `LAST_4`, or a filter type with no random generator under `RANDOM_REPLACE`), the value is redacted using the strategy's `redactionFormat`.
 
 ### Strategy options
 
@@ -129,17 +153,27 @@ strategy: REDACT
 redactionFormat: "{{{REDACTED-%t}}}"
 staticReplacement: "[REMOVED]"
 maskCharacter: "*"
+truncateLeaveCharacters: 4
+truncateDirection: LEADING
+truncateCharacter: "*"
 condition: ""
 shiftYears: 0
 shiftMonths: 0
 shiftDays: 0
+shiftRandom: false
+replacementScope: DOCUMENT
+futureDates: false
 color: black
 ```
 
-- **`redactionFormat`** — used by `REDACT`. The placeholder `%t` is replaced with the filter type name (e.g. `email-address`).
+- **`redactionFormat`** — used by `REDACT`, and by any strategy that falls back to redaction. The placeholder `%t` is replaced with the filter type name (e.g. `email-address`).
 - **`staticReplacement`** — used by `STATIC_REPLACE`.
 - **`maskCharacter`** — character used by `MASK` (default: `*`).
+- **`truncateLeaveCharacters` / `truncateDirection` / `truncateCharacter`** — used by `TRUNCATE`. It keeps `truncateLeaveCharacters` characters (default: `4`; below `1` counts as `1`) at the start of the value for `LEADING` (the default) or at the end for `TRAILING`, and puts `truncateCharacter` (default: `*`) in place of each other character, so `abcdefgh` becomes `abcd****`. At most all but one character is kept, so a value is never left whole: `abcd` becomes `abc*`. A ZIP code is truncated to its five digits and keeps 1 to 4 of them, so `90210-0110` with `truncateLeaveCharacters` of `2` becomes `90***`.
 - **`shiftYears` / `shiftMonths` / `shiftDays`** — offsets used by `SHIFT`.
+- **`shiftRandom`** — used by `SHIFT`. When `true`, `shiftYears`, `shiftMonths`, and `shiftDays` are ignored and a date is moved forward by 1 to 29 days and 1 to 11 months and back by 1 or 2 years, each amount chosen at random, as in Phileas (Java). A draw that would move the date by fewer than 30 days is drawn again, so a date is never left unchanged (default: `false`).
+- **`replacementScope`** — used by `SHIFT` with `shiftRandom`. The random shift is drawn for the first date the scope sees and kept as a number of days, and every date in the scope moves by that same number, so dates keep their order and the days between them. With `DOCUMENT` (the default), the scope is one `FilterService.filter()` call, and each call gets its own shift. With `CONTEXT`, it is every call in the same context, and the shift is kept in the context service. Because the shift is shared, anyone who knows the real value of one shifted date, such as a date of birth, can work out every other date the shift covers; when that matters more than keeping the intervals between dates, use a strategy that does not keep them, such as `REDACT` or `TRUNCATE_TO_YEAR`. This engine reads `replacementScope` only for this.
+- **`futureDates`** — used by `RELATIVE`. When `true`, a future date is written as `in 3 months`; otherwise it is redacted (default: `false`).
 - **`condition`** — optional expression that must evaluate to `true` for this strategy to be applied. See [Conditions](#conditions) below.
 - **`mappings` / `mappingFiles` / `caseSensitive` / `generator` / `fallbackStrategy`** — used by `MAP_REPLACE`. See [MAP_REPLACE](#map_replace) below.
 - **`color`** — colour of the bar drawn over a redacted span when a policy is used to render a PDF or image. Accepted and ignored here: phileas-python redacts text, so `color` never changes its output. It is kept so one policy can be shared with the PDF-capable Java engine.
@@ -227,6 +261,9 @@ generator runs at most once for it.
 
 # Shift a date forward by 2 years and 3 days
 {"strategy": "SHIFT", "shiftYears": 2, "shiftDays": 3}
+
+# Shift every date in a context by the same random number of days
+{"strategy": "SHIFT", "shiftRandom": True, "replacementScope": "CONTEXT"}
 ```
 
 ## Conditions

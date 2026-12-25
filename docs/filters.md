@@ -18,10 +18,10 @@ The table below lists every supported filter, the policy key used to enable it, 
 | `vin` | `vin` | `1HGBH41JXMN109186` |
 | `bitcoinAddress` | `bitcoin-address` | `1A1zP1eP5QGefi2DMPTfTL5SLmv7Divf…` |
 | `bankRoutingNumber` | `bank-routing-number` | `021000021` |
-| `date` | `date` | `01/15/1990`, `January 15, 1990`, `1990-01-15` |
+| `date` | `date` | `01/15/1990`, `January 15, 1990`, `Sep 10, 1950`, `1990-01-15` |
 | `macAddress` | `mac-address` | `00:1A:2B:3C:4D:5E`, `00-1A-2B-3C-4D-5E` |
 | `currency` | `currency` | `$1,234.56`, `$99.99` |
-| `streetAddress` | `street-address` | `123 Main St`, `456 Elm Avenue` |
+| `streetAddress` | `street-address` | `123 Main St Apt 4B`, `456 Elm Avenue`, `PO Box 1234` |
 | `trackingNumber` | `tracking-number` | UPS, FedEx, and USPS tracking numbers |
 | `driversLicense` | `drivers-license` | US state driver's license numbers |
 | `ibanCode` | `iban-code` | `GB82 WEST 1234 5698 7654 32` |
@@ -31,6 +31,21 @@ The table below lists every supported filter, the policy key used to enable it, 
 
 !!! note "Catalog-derived field names"
     Policy field names come from the PhiSQL catalog, so a few are non-obvious. ZIP codes use the **singular** `zipCodeFilterStrategy`, and Bitcoin addresses use `bitcoinFilterStrategies`. Policies emitted by the PhiSQL compiler already use the correct names.
+
+Each span carries a confidence, which a strategy `condition` can test (`confidence >= 0.9`). The rules-based filters use the same values as Phileas (Java) and phileas-dotnet ([philterd/phileas-conformance#7](https://github.com/philterd/phileas-conformance/issues/7)):
+
+| Confidence | Filters |
+|---|---|
+| `1.0` | `dictionaries` |
+| `0.95` | `bankRoutingNumber`, `ein` |
+| `0.9` | `age`, `bitcoinAddress`, `creditCard`, `emailAddress`, `ibanCode`, custom `identifiers`, `ipAddress`, `macAddress`, `ssn`, `vin`, and UPS and USPS `trackingNumber` |
+| `0.85` | `streetAddress` |
+| `0.8` | `currency`, `url` |
+| `0.75` | `date`, FedEx `trackingNumber`, and a `passportNumber` of a letter and 8 digits |
+| `0.55` | a `passportNumber` of 9 digits |
+| `0.5` | `driversLicense`, `zipCode` |
+
+A credit card number with a hyphen right before or after it gets `0.6`, and `0.5` with one on both sides, since the hyphen suggests the digits belong to a longer reference. `phoneNumber` confidences are described under [phoneNumber](#phonenumber), and `phEye` spans carry the model's score.
 
 ---
 
@@ -146,6 +161,8 @@ Only the hyphenated form is matched. A bare nine-digit run is left to the `ssn` 
 ## phoneNumber
 
 Detects phone numbers with [libphonenumber](https://github.com/daviddrysdale/python-phonenumbers). A `+`-prefixed international number is detected whatever its country (`+44 20 7946 0958`); a number without one is read as US (`(555) 867-5309`, `555-867-5309`, `555.867.5309`).
+
+A number is detected when libphonenumber considers it possible, which is mostly a matter of its length. When a configured region uses country code 1 (such as `US`), a bare `1` country code followed by a separator is also read as `+1`, so `1-112-997-5633`, `1 112 997 5633` and `1.112.997.5633` are found like `+1 112-997-5633`. A number with no separators, such as `11129975633`, is not found.
 
 Span confidence reflects how the number is written: `0.95` for plain NANP formatting, `0.75` for longer forms, `0.60` otherwise. A `confidence` condition sees those values.
 
@@ -294,6 +311,10 @@ Detects dates in several common formats:
 - `Month DD, YYYY` (e.g. `January 15, 1990`)
 - `DD Month YYYY` (e.g. `15 January 1990`)
 
+A month may be spelled out or abbreviated to its first three letters (`Jan`, `Feb`, `Mar`, `Apr`, `May`, `Jun`, `Jul`, `Aug`, `Sep`, `Oct`, `Nov`, `Dec`), and September also to `Sept`, with or without a period and in any case: `Sep 10, 1950`, `Sept. 10 1950`, `10 Sep 1950`. A word that only begins with a month, such as `Marble` or `Septic`, is not read as one. `SHIFT` writes a shifted date's month the way the original was written, as in Phileas (Java): abbreviated if it was (`Sep. 30, 2020` shifted by one month is `Oct. 30, 2020`), and in upper or lower case if it was (`MARCH 5, 2020` becomes `APRIL 5, 2020`).
+
+A month and year with no day, such as `Sep 2020` or `September 2020`, is not detected yet. That is tracked in [#110](https://github.com/philterd/phileas-python/issues/110).
+
 ```python
 "identifiers": {
     "date": {
@@ -334,7 +355,16 @@ Detects US dollar amounts such as `$1,234.56` and `$99.99`.
 
 ## streetAddress
 
-Detects US street address patterns such as `123 Main St` or `456 Elm Avenue`.
+Detects US street addresses and PO boxes, with the same patterns as Phileas (Java):
+
+- a house number of 1 to 6 digits, optionally a range (`100-102`) or with a trailing letter (`123A`)
+- an optional leading or trailing directional (`123 N Main St`, `123 Main St NW`)
+- one to five street name words, which may contain apostrophes and periods (`12 O'Connor Way`, `100 St. Charles Avenue`)
+- a street type, from `Street`/`St` and `Avenue`/`Ave` to `Highway`/`Hwy`, `Parkway`/`Pkwy`, `Plaza`/`Plz`, `Loop`, and `Mews`, with a following period included (`St.`)
+- an optional unit, which is part of the span (`123 Main St Apt 4B`, `445 Minnesota Street, Suite 175`, `12 Pine Rd #5`)
+- PO boxes: `PO Box 1234`, `P.O. Box 56`, and `Post Office Box 789`
+
+A match stays on one line, so the street line of a multi-line address block is found on its own. Spans have a confidence of 0.85.
 
 ```python
 "identifiers": {

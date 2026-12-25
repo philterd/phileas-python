@@ -138,6 +138,7 @@ Serialise the policy to a YAML string.
 | `identifiers` | `dict` | Raw Phileas-JSON `identifiers` object — a plain `dict` mapping each entity field name to its filter node |
 | `ignored` | `list[str]` | Global ignore list — a flat list of strings, parsed from the PhiSQL `ignored` shape (a list of `{"terms": [...]}` objects) |
 | `ignored_patterns` | `list[str]` | Global ignore patterns — a flat list of regex strings, parsed from the PhiSQL `ignoredPatterns` shape (a list of `{"pattern": "..."}` objects) |
+| `review_sampling_rate` | `float` | Read-only. `config.review.samplingRate`, or `0.0` when absent. A value that is not a number from `0.0` to `1.0` raises `ValueError` when the policy is constructed or loaded. See [Review sampling](policies.md#review-sampling) |
 
 `Policy.identifiers` is a plain `dict` holding the raw Phileas-JSON `identifiers` object (entity field name → filter node); there is no `Identifiers` class.
 
@@ -161,6 +162,7 @@ from phileas.models.filter_result import FilterResult
 | `spans` | `list[Span]` | One `Span` per detected piece of sensitive information |
 | `context` | `str` | The `context` value passed to `filter()` |
 | `document_id` | `str` | The `document_id` value passed to `filter()` |
+| `review_sampled` | `bool` | Whether the request was selected for human spot review by the policy's `config.review.samplingRate`. Always `False` when the rate is `0.0` (the default) and always `True` when it is `1.0`. Selection does not change `filtered_text` or `spans`. See [Review sampling](policies.md#review-sampling) |
 
 ---
 
@@ -188,6 +190,7 @@ from phileas.models.span import Span
 | `context` | `str` | The `context` value from the `filter()` call |
 | `applied` | `bool` | `True` when a strategy produced this span's replacement. Defaults to `True` |
 | `salt` | `str` | Salt used by a strategy that needs one. Empty by default |
+| `classification` | `str` | The label of the pattern that matched, or of the filter, used for `%l` in a redaction format. Empty when there is none |
 
 ### Methods
 
@@ -197,7 +200,7 @@ Return `True` if this span overlaps with `other`.
 
 #### `Span.drop_overlapping_spans(spans)` *(static)*
 
-Given a list of spans, remove overlapping ones, keeping the span with the highest confidence score. Returns a new list sorted by `character_start`.
+Given a list of spans, remove overlapping ones, as Phileas (Java) does: the longest span is kept, then the one with the highest confidence, then the one that starts first. Returns a new list sorted by `character_start`.
 
 ---
 
@@ -217,7 +220,7 @@ The valid `strategy` values come from the PhiSQL catalog (the `strategy` value i
 
 `REDACT`, `MASK`, `RANDOM_REPLACE`, `STATIC_REPLACE`, `CRYPTO_REPLACE`, `FPE_ENCRYPT_REPLACE`, `HASH_SHA256_REPLACE`, `LAST_4`, `TRUNCATE`, `TRUNCATE_TO_YEAR`, `SHIFT`, `RELATIVE`, `ABBREVIATE`.
 
-`CRYPTO_REPLACE` and `FPE_ENCRYPT_REPLACE` require an externally-configured key and emit a stable marker in this engine; `RELATIVE` passes the value through unchanged.
+`CRYPTO_REPLACE` and `FPE_ENCRYPT_REPLACE` require an externally-configured key and emit a stable marker in this engine. `RELATIVE` expresses a date relative to the current date. A strategy that cannot be applied to a value redacts it rather than leaving it in place.
 
 ### Constructor
 
@@ -250,9 +253,9 @@ Return a default `Strategy` (the `REDACT` strategy).
 
 Return `True` if this strategy's `condition` expression is satisfied for the given `token`, `context`, and `confidence` (a strategy with no condition always returns `True`).
 
-#### `get_replacement(filter_type, token, context="") -> str`
+#### `get_replacement(filter_type, token, context="", classification="", context_service=None, document=None) -> str`
 
-Return the replacement string for `token` based on the configured strategy.
+Return the replacement string for `token` based on the configured strategy. `classification` is the span's label, used for `%l` in a redaction format. `context_service` holds values kept per context: `SHIFT` with `shiftRandom` and the `CONTEXT` scope keeps the context's random date shift there. `document`, a `phileas.actions.DocumentState`, holds values kept for one filter call: `SHIFT` with `shiftRandom` and the `DOCUMENT` scope keeps the call's random date shift there. `FilterService.filter()` makes one for each call. Without the one the scope needs, each date gets its own shift.
 
 ---
 
@@ -303,6 +306,7 @@ class RedisContextService(AbstractContextService):
 | `put` | `(context, token, replacement) -> None` | Store a replacement value for a token under the given context |
 | `get` | `(context, token) -> str \| None` | Return the stored replacement, or `None` if not found |
 | `contains` | `(context, token) -> bool` | Return `True` if a replacement exists for the token in the given context |
+| `compute_value_if_absent` | `(context, key, supplier) -> str` | Return the context's value for `key`, storing `supplier()` first if it has none. `SHIFT` with `shiftRandom` and the `CONTEXT` scope keeps a context's random date shift this way, under a key containing a NUL character. The default calls `get` and then `put`, so two calls for the same new key at the same time can each store a value; override it to make the check and the store one atomic step |
 
 ---
 
@@ -310,7 +314,7 @@ class RedisContextService(AbstractContextService):
 
 `phileas.services.context.InMemoryContextService`
 
-Default implementation of `AbstractContextService` backed by a `dict[str, dict[str, str]]`. Suitable for single-process, in-memory use.
+Default implementation of `AbstractContextService` backed by a `dict[str, dict[str, str]]`. Suitable for single-process, in-memory use. Its `compute_value_if_absent` is atomic.
 
 ```python
 from phileas.services.context import InMemoryContextService

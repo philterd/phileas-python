@@ -30,7 +30,7 @@ from __future__ import annotations
 
 import re
 from abc import ABC, abstractmethod
-from typing import List, Optional
+from typing import List, Optional, Tuple, Union
 
 from phileas.models.span import Span
 
@@ -73,14 +73,25 @@ class BaseFilter(ABC):
 
     def _detect_patterns(
         self,
-        patterns: List[re.Pattern],
+        patterns: List[Union[re.Pattern, Tuple[re.Pattern, str], Tuple[re.Pattern, str, float]]],
         text: str,
         context: str,
         confidence: float = 1.0,
     ) -> List[Span]:
-        """Return a span for every match of every pattern (no replacement set)."""
+        """Return a span for every match of every pattern (no replacement set).
+
+        A pattern can be given as ``(pattern, classification)``; its spans then carry
+        that classification, which a redaction format uses for ``%l``. Given as
+        ``(pattern, classification, confidence)``, its spans also carry that
+        confidence instead of *confidence*.
+        """
         spans: List[Span] = []
-        for pattern in patterns:
+        for entry in patterns:
+            if isinstance(entry, tuple):
+                pattern, classification, *pattern_confidence = entry
+            else:
+                pattern, classification, pattern_confidence = entry, "", []
+            span_confidence = pattern_confidence[0] if pattern_confidence else confidence
             for match in pattern.finditer(text):
                 spans.append(
                     Span(
@@ -88,10 +99,11 @@ class BaseFilter(ABC):
                         character_end=match.end(),
                         filter_type=self.filter_type,
                         context=context,
-                        confidence=confidence,
+                        confidence=span_confidence,
                         text=match.group(0),
                         replacement="",
                         ignored=False,
+                        classification=classification,
                     )
                 )
         return spans
