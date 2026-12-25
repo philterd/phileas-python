@@ -293,3 +293,85 @@ class TestHyphenBoundaries:
     def test_ssn_filter_still_claims_its_own_hyphenated_head(self):
         # SSNFilter keeps the looser boundary; see issue #64.
         assert _texts(SSNFilter().detect("123-45-6789-01")) == ["123-45-6789"]
+
+
+class TestCueWordForms:
+    """Spaced and unseparated forms need an EIN cue word right before them (issue #203)."""
+
+    @pytest.mark.parametrize(
+        "text,expected",
+        [
+            ("EIN 82 1234567", "82 1234567"),
+            ("Tax ID 82 1234567", "82 1234567"),
+            ("EIN 821234567", "821234567"),
+            ("FEIN 82 1234567", "82 1234567"),
+            ("Employer Identification Number 82 1234567", "82 1234567"),
+            ("TIN 821234567", "821234567"),
+            ("EIN: 82 1234567.", "82 1234567"),
+            ("ein is 82 1234567", "82 1234567"),
+            ("Tax ID: 821234567 on file", "821234567"),
+        ],
+    )
+    def test_cue_forms_detected_by_ein_alone(self, text, expected):
+        spans = EINFilter().detect(text)
+        assert _texts(spans) == [expected]
+        assert spans[0].filter_type == "ein"
+        assert spans[0].confidence == 0.95
+        assert text[spans[0].character_start:spans[0].character_end] == expected
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "the number is 82 1234567.",
+            "the number is 821234567.",
+            "82 1234567",
+            "821234567",
+            # An SSN cue is not an EIN cue.
+            "SSN 821234567",
+            "Social Security Number 821234567",
+            # The cue must be right before the number.
+            "EIN on file, reference 821234567",
+            # Too many digits is a longer identifier, cue or not.
+            "EIN 8212345678",
+            "EIN 82 12345678",
+        ],
+    )
+    def test_no_ein_cue_not_detected(self, text):
+        assert EINFilter().detect(text) == []
+
+    def test_hyphenated_form_needs_no_cue(self):
+        assert _texts(EINFilter().detect("82-1234567")) == ["82-1234567"]
+        assert _texts(EINFilter().detect("EIN 82-1234567")) == ["82-1234567"]
+
+    def test_ssn_cue_stays_ssn_when_both_are_enabled(self):
+        r = run(
+            {
+                "ein": {"einFilterStrategies": [{"strategy": "REDACT"}]},
+                "ssn": {"ssnFilterStrategies": [{"strategy": "REDACT"}]},
+            },
+            "SSN 821234567.",
+        )
+        assert [(s.filter_type, s.text) for s in r.spans] == [("ssn", "821234567")]
+
+    def test_ein_cue_wins_when_both_are_enabled(self):
+        r = run(
+            {
+                "ein": {"einFilterStrategies": [{"strategy": "REDACT"}]},
+                "ssn": {"ssnFilterStrategies": [{"strategy": "REDACT"}]},
+            },
+            "EIN 821234567 and SSN 123-45-6789.",
+        )
+        by_type = {s.filter_type: s.text for s in r.spans}
+        assert by_type == {"ein": "821234567", "ssn": "123-45-6789"}
+
+    def test_only_valid_prefixes_applies_to_cue_forms(self):
+        f = EINFilter({"onlyValidPrefixes": True})
+        assert f.detect("EIN 07 1234567") == []
+        assert _texts(f.detect("EIN 82 1234567")) == ["82 1234567"]
+
+    def test_cue_form_redacts_through_a_policy(self):
+        r = run({"ein": {"einFilterStrategies": [{"strategy": "REDACT"}]}},
+                "EIN 82 1234567 here.")
+        assert [(s.filter_type, s.text) for s in r.spans] == [("ein", "82 1234567")]
+        assert "82 1234567" not in r.filtered_text
+        assert "{{{REDACTED-ein}}}" in r.filtered_text
