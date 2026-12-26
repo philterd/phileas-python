@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import re
 from itertools import chain
-from typing import List, Tuple, Type
+from typing import Dict, List, Tuple, Type
 
 from phileas.actions import DocumentState
 from phileas.catalog import get_catalog
@@ -129,6 +129,11 @@ class FilterService:
         identifiers = policy.identifiers or {}
         # One list of spans for each filter.
         detected_spans: List[List[Span]] = []
+        # The kind of each of those filters. As in Phileas (Java), all custom identifiers are one
+        # kind, and so are all dictionaries.
+        kinds: List[str] = []
+        # The strategy chosen for each span, by the span's id.
+        chosen: Dict[int, Strategy] = {}
 
         # Built-in entity filters (catalog-driven field resolution).
         for filter_cls, entity_name in _BUILTIN_FILTERS:
@@ -140,7 +145,8 @@ class FilterService:
                 continue
             strategies = self._strategies(_strategies_node(node, entity), policy)
             detected = filter_cls(node).detect(text, context)
-            detected_spans.append(self._apply_strategies(detected, strategies, node, context, document))
+            kinds.append(entity_name)
+            detected_spans.append(self._apply_strategies(detected, strategies, node, context, document, chosen))
 
         # Custom identifiers, dictionaries, and ph-eyes (list-valued sections).
         for field, filter_cls, strategies_field in _CUSTOM_SECTIONS:
@@ -149,21 +155,28 @@ class FilterService:
                     continue
                 strategies = self._strategies(node.get(strategies_field, []), policy)
                 detected = filter_cls(node).detect(text, context)
-                detected_spans.append(self._apply_strategies(detected, strategies, node, context, document))
+                kinds.append(f"{field}-{len(kinds)}" if filter_cls is PhEyeFilter else field)
+                detected_spans.append(self._apply_strategies(detected, strategies, node, context, document, chosen))
 
         # Policy-level allowlists: mark (but keep) matching spans as ignored.
         policy_ignored = set(policy.ignored)
         policy_ignored_patterns = [re.compile(p) for p in policy.ignored_patterns]
-        for span in chain.from_iterable(detected_spans):
-            if span.text in policy_ignored:
-                span.ignored = True
-                continue
-            for pattern in policy_ignored_patterns:
-                if pattern.fullmatch(span.text):
-                    span.ignored = True
-                    break
 
-        spans = Span.resolve_overlapping_spans(detected_spans)
+        def is_ignored(span: Span) -> bool:
+            return span.text in policy_ignored or any(p.fullmatch(span.text) for p in policy_ignored_patterns)
+
+        for span in chain.from_iterable(detected_spans):
+            span.ignored = span.ignored or is_ignored(span)
+
+        spans = Span.resolve_overlapping_spans(detected_spans, text, kinds)
+
+        # A trimmed span's replacement is made from the text it still covers. Its strategy is
+        # the one chosen for the whole match.
+        for span in spans:
+            if span.trimmed_from is not None:
+                span.ignored = is_ignored(span)
+                strategy = chosen[id(span.trimmed_from)]
+                span.replacement = self._replacement(span, strategy, context, document)
 
         filtered_text = self._apply_replacements(text, spans, context)
         return FilterResult(
@@ -227,13 +240,14 @@ class FilterService:
         node: dict,
         context: str,
         document: DocumentState | None = None,
+        chosen: Dict[int, Strategy] | None = None,
     ) -> List[Span]:
         """Set each span's replacement from the first applicable strategy.
 
         Spans matching a per-filter ignored term/pattern are dropped. When
         strategies are configured but none of their conditions hold for a span,
         the span is dropped; when no strategies are configured, a default
-        REDACT applies.
+        REDACT applies. The strategy used is recorded in *chosen*.
         """
         node_ignored = set(node.get("ignored", []) or [])
         node_ignored_patterns = [
@@ -258,16 +272,22 @@ class FilterService:
             if matched is None:
                 matched = Strategy.default()
 
-            cached = self._context_service.get(context, token)
-            span.replacement = (
-                cached
-                if cached is not None
-                else matched.get_replacement(
-                    span.filter_type, token, context, span.classification, self._context_service, document
-                )
-            )
+            span.replacement = self._replacement(span, matched, context, document)
+            if chosen is not None:
+                chosen[id(span)] = matched
             result.append(span)
         return result
+
+    def _replacement(
+        self, span: Span, strategy: Strategy, context: str, document: DocumentState | None
+    ) -> str:
+        """The value the context already has for the span's text, or else one from *strategy*."""
+        cached = self._context_service.get(context, span.text)
+        if cached is not None:
+            return cached
+        return strategy.get_replacement(
+            span.filter_type, span.text, context, span.classification, self._context_service, document
+        )
 
     def _apply_replacements(self, text: str, spans: List[Span], context: str) -> str:
         """Rewrite *text* in reverse order, enforcing referential integrity.

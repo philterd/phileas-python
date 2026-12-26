@@ -329,6 +329,48 @@ class TestPolicyIgnoredOverlap:
         assert r.filtered_text == "From New York City to {{{REDACTED-city}}}."
 
 
+_TEXT = "abcdefghijklmnopqrstuvwxyz"
+
+
+class TestPartlyOverlappingFilters:
+    """Issue #218: no part of a value is left where spans of two filters overlap in part."""
+
+    CARD = {"creditCardFilterStrategies": _REDACT}
+
+    @pytest.mark.parametrize("text, expected", [
+        ("SSN 412-34-5678 1234 5678 9", "SSN {{{REDACTED-ssn}}} {{{REDACTED-credit-card}}}"),
+        ("Dependents 5 1 2 4 8 7 3 2 9 2 1 7 4 5 6 8 0 3",
+         "Dependents {{{REDACTED-credit-card}}} {{{REDACTED-ssn}}}"),
+    ])
+    def test_no_digits_are_left(self, text, expected):
+        r = run({"ssn": _SSN, "creditCard": self.CARD}, text)
+        assert r.filtered_text == expected
+        for span in r.spans:
+            assert text[span.character_start:span.character_end] == span.text
+
+    def test_two_ph_eye_models_are_different_filters(self, monkeypatch):
+        def detect(self, text, context="default"):
+            start, end = self.config["found"]
+            return [Span(start, end, "person", context, 0.9, text[start:end], "")]
+
+        monkeypatch.setattr("phileas.services.filter_service.PhEyeFilter.detect", detect)
+        r = run({"pheyes": [{"found": [0, 11]}, {"found": [5, 17]}]}, "Alma Harlow Quist left")
+        assert r.filtered_text == "{{{REDACTED-person}}} {{{REDACTED-person}}} left"
+
+    def test_replacement_is_made_from_the_trimmed_text(self):
+        # The strategy is still the one its condition chose for the whole match.
+        card = {"creditCardFilterStrategies": [
+            {"strategy": "HASH_SHA256_REPLACE", "condition": 'token startswith "34"'}]}
+        r = run({"ssn": _SSN, "creditCard": card}, "SSN 412-34-5678 1234 5678 9")
+        assert r.filtered_text == "SSN {{{REDACTED-ssn}}} " + hashlib.sha256(b"1234 5678 9").hexdigest()
+
+    @pytest.mark.parametrize("ignored", ["1234 5678 9", "34-5678 1234 5678 9"])
+    def test_policy_ignored_term_is_compared_with_the_trimmed_text_and_the_match(self, ignored):
+        r = run({"ssn": _SSN, "creditCard": self.CARD}, "SSN 412-34-5678 1234 5678 9",
+                policy_extra={"ignored": [{"terms": [ignored]}]})
+        assert r.filtered_text == "SSN {{{REDACTED-ssn}}} 1234 5678 9"
+
+
 class TestResolveOverlappingSpans:
     @staticmethod
     def _ignored(start, end, confidence, filter_type):
@@ -336,33 +378,72 @@ class TestResolveOverlappingSpans:
         span.ignored = True
         return span
 
-    def test_without_ignored_spans_the_ranking_is_unchanged(self):
+    def test_spans_of_one_filter_or_kind_are_ranked(self):
         a = _mk_span(0, 5, 0.9, "A")
         b = _mk_span(2, 10, 0.5, "B")
         c = _mk_span(9, 12, 0.9, "C")
-        assert Span.resolve_overlapping_spans([[a], [b], [c]]) == Span.drop_overlapping_spans([a, b, c]) == [b]
+        assert Span.resolve_overlapping_spans([[a, b, c]], _TEXT) == Span.drop_overlapping_spans([a, b, c]) == [b]
+        assert Span.resolve_overlapping_spans([[a], [b], [c]], _TEXT, ["k", "k", "k"]) == [b]
+
+    @staticmethod
+    def _covered(spans):
+        return [(s.character_start, s.character_end, s.filter_type, s.text) for s in spans]
+
+    def test_partly_overlapping_spans_of_different_filters_are_trimmed(self):
+        a = _mk_span(0, 5, 0.9, "A", "abcde")
+        b = _mk_span(2, 10, 0.5, "B", "cdefghij")
+        c = _mk_span(9, 12, 0.9, "C", "jkl")
+        resolved = Span.resolve_overlapping_spans([[a], [b], [c]], _TEXT)
+        assert self._covered(resolved) == [(0, 5, "A", "abcde"), (5, 10, "B", "fghij"), (10, 12, "C", "kl")]
+        assert [s.trimmed_from for s in resolved] == [None, b, c]
+        assert (b.character_start, b.text) == (2, "cdefghij")  # the given spans are not modified
+
+    def test_a_trimmed_span_does_not_start_with_whitespace(self):
+        text = "ab cd  ef"
+        resolved = Span.resolve_overlapping_spans([[_mk_span(0, 5, 0.9, "A")], [_mk_span(3, 9, 0.9, "B")]], text)
+        assert self._covered(resolved)[1] == (7, 9, "B", "ef")
+
+    def test_a_span_with_nothing_left_but_punctuation_is_dropped(self):
+        a = _mk_span(0, 5, 0.9, "A")
+        assert Span.resolve_overlapping_spans([[a], [_mk_span(3, 7, 0.9, "B")]], "ab cd .") == [a]
+
+    def test_span_inside_another_filters_span_is_dropped(self):
+        outer = _mk_span(0, 10, 0.5, "A")
+        assert Span.resolve_overlapping_spans([[outer], [_mk_span(2, 6, 0.9, "B")]], _TEXT) == [outer]
+
+    def test_ignored_span_does_not_trim(self):
+        # Issue #218: a span that wins its text back from an ignored one does not cost a third its text.
+        x = _mk_span(14, 20, 0.9, "X")
+        y = _mk_span(8, 16, 0.9, "Y")
+        resolved = Span.resolve_overlapping_spans([[self._ignored(0, 10, 0.9, "I")], [y], [x]], _TEXT)
+        assert self._covered(resolved) == [(8, 16, "Y", "tok"), (16, 20, "X", "qrst")]
+
+    def test_ignored_span_that_lost_to_another_hides_nothing(self):
+        j = self._ignored(0, 12, 0.9, "J")
+        z = _mk_span(14, 21, 0.9, "Z")
+        assert Span.resolve_overlapping_spans([[j], [self._ignored(10, 20, 0.9, "Z"), z]], _TEXT) == [j, z]
 
     def test_longer_span_still_wins_over_an_ignored_span(self):
         longer = _mk_span(0, 12, 0.5, "longer")
-        assert Span.resolve_overlapping_spans([[self._ignored(2, 8, 0.9, "x")], [longer]]) == [longer]
+        assert Span.resolve_overlapping_spans([[self._ignored(2, 8, 0.9, "x")], [longer]], _TEXT) == [longer]
 
     def test_ignored_span_hides_only_spans_of_its_own_filter(self):
         ignored = self._ignored(0, 13, 0.9, "x")
         inner = _mk_span(0, 8, 0.9, "x")
-        assert Span.resolve_overlapping_spans([[ignored, inner]]) == [ignored]
-        assert Span.resolve_overlapping_spans([[ignored], [inner]]) == [inner]
+        assert Span.resolve_overlapping_spans([[ignored, inner]], _TEXT) == [ignored]
+        assert Span.resolve_overlapping_spans([[ignored], [inner]], _TEXT) == [inner]
 
     def test_partly_overlapped_ignored_span_is_dropped(self):
         other = _mk_span(8, 12, 0.5, "other")
-        assert Span.resolve_overlapping_spans([[self._ignored(0, 10, 0.9, "x")], [other]]) == [other]
+        assert Span.resolve_overlapping_spans([[self._ignored(0, 10, 0.9, "x")], [other]], _TEXT) == [other]
 
     def test_overlapping_ignored_spans_keep_one(self):
         first = self._ignored(0, 10, 0.9, "first")
-        assert Span.resolve_overlapping_spans([[self._ignored(0, 10, 0.5, "second")], [first]]) == [first]
+        assert Span.resolve_overlapping_spans([[self._ignored(0, 10, 0.5, "second")], [first]], _TEXT) == [first]
 
     def test_no_spans(self):
-        assert Span.resolve_overlapping_spans([]) == []
-        assert Span.resolve_overlapping_spans([[], []]) == []
+        assert Span.resolve_overlapping_spans([], _TEXT) == []
+        assert Span.resolve_overlapping_spans([[], []], _TEXT) == []
 
 
 # --------------------------------------------------------------------------

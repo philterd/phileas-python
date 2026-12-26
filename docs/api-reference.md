@@ -202,9 +202,14 @@ Return `True` if this span overlaps with `other`.
 
 Given a list of spans, remove overlapping ones, as Phileas (Java) does: the longest span is kept, then the one with the highest confidence, then the one that starts first. Returns a new list sorted by `character_start`.
 
-#### `Span.resolve_overlapping_spans(spans_by_filter)` *(static)*
+#### `Span.resolve_overlapping_spans(spans_by_filter, text, kinds=None)` *(static)*
 
-Given one list of spans for each filter, remove overlapping spans as `drop_overlapping_spans` does, except that an ignored span does not hide a span of another filter, as in Phileas (Java). An ignored span still hides a lower-ranked span of its own filter, and is returned only where it overlaps no span that is replaced. `FilterService` uses this.
+Given one list of spans for each filter and the text their offsets refer to, remove overlapping spans as `drop_overlapping_spans` does, with two differences, as in Phileas (Java). `FilterService` uses this.
+
+- An ignored span does not hide a span of another filter. It still hides a lower-ranked span of its own filter, and is returned only where it overlaps no span that is replaced.
+- Where spans of different filters overlap in part, the earlier one stays whole and the later one is trimmed to the text the earlier does not cover. A trimmed span is a copy whose `trimmed_from` is the original.
+
+`kinds` gives the kind of each filter. Filters of the same kind do not trim each other's spans.
 
 ---
 

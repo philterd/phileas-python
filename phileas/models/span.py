@@ -14,8 +14,9 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import List, Tuple
+from bisect import bisect_right
+from dataclasses import dataclass, field, replace
+from typing import List, Optional, Tuple
 
 
 @dataclass
@@ -33,6 +34,8 @@ class Span:
     # The label a redaction format gets for %l: the classification of the pattern that
     # matched, or of the filter. Empty when there is none.
     classification: str = ""
+    # The span as its filter found it, when this one was trimmed where it overlapped another.
+    trimmed_from: Optional["Span"] = field(default=None, repr=False, compare=False)
 
     def overlaps(self, other: "Span") -> bool:
         """Return True if this span overlaps with another span."""
@@ -59,34 +62,110 @@ class Span:
         return sorted(result, key=lambda s: s.character_start)
 
     @staticmethod
-    def resolve_overlapping_spans(spans_by_filter: List[List["Span"]]) -> List["Span"]:
-        """Remove overlapping spans, without losing a span to another filter's ignored span.
+    def resolve_overlapping_spans(
+        spans_by_filter: List[List["Span"]], text: str, kinds: Optional[List[str]] = None
+    ) -> List["Span"]:
+        """Remove overlapping spans, leaving no text covered by spans of different filters unreplaced.
 
-        *spans_by_filter* holds one list of spans for each filter. Spans are ranked as
-        in :meth:`drop_overlapping_spans`, except that an ignored span, whose text is
-        not replaced, hides only lower-ranked spans of its own filter. It is kept only
-        where it overlaps no span that is replaced. The result is sorted by start
-        position.
+        *spans_by_filter* holds one list of spans for each filter, and *text* is what
+        their offsets refer to. Spans are ranked as in :meth:`drop_overlapping_spans`,
+        with two differences, as in Phileas (Java):
+
+        - An ignored span, whose text is not replaced, does not hide a span of another
+          filter. It is kept only where it overlaps no span that is replaced.
+        - Where spans of different filters overlap in part, the earlier one stays whole
+          and the later one is trimmed to the text the earlier does not cover. A trimmed
+          span is a copy, with the original in ``trimmed_from``.
+
+        *kinds* names the kind of each filter. Filters of one kind do not trim each other's
+        spans; one span is kept, as for spans of one filter. By default each is its own kind.
+
+        The result is sorted by start position. The given spans are not modified.
         """
-        ranked = sorted(
-            ((span, index) for index, spans in enumerate(spans_by_filter) for span in spans),
-            key=lambda entry: Span._rank(entry[0]),
-        )
-        replaced: List[Span] = []
-        ignored: List[Tuple[Span, int]] = []
-        for span, index in ranked:
-            if any(span.overlaps(kept) for kept in replaced):
-                continue
-            if span.ignored:
-                ignored.append((span, index))
-            elif not any(index == other and span.overlaps(hidden_by) for hidden_by, other in ignored):
-                replaced.append(span)
+        filter_of = {id(span): index for index, spans in enumerate(spans_by_filter) for span in spans}
+        kind_of = {key: kinds[index] if kinds else index for key, index in filter_of.items()}
+        spans = [span for spans in spans_by_filter for span in spans]
+        ranked = Span.drop_overlapping_spans(spans)
+        if len(ranked) == len(spans):
+            return ranked
 
-        # A span ranked below an ignored span can still have been replaced.
-        remaining = [span for span, _ in ignored if not any(span.overlaps(kept) for kept in replaced)]
-        return Span.drop_overlapping_spans(replaced + remaining)
+        ignored = [span for span in ranked if span.ignored]
+        kept = [span for span in ranked if not span.ignored]
+
+        # The spans that lost their text to another, except to an ignored span of their own filter.
+        ranked_ids = {id(span) for span in ranked}
+        ignored_index = _DisjointSpans(ignored)
+        dropped = [
+            span
+            for span in spans
+            if not span.ignored
+            and id(span) not in ranked_ids
+            and all(filter_of[id(other)] != filter_of[id(span)] for other in ignored_index.overlapping(span))
+        ]
+
+        # A span that overlaps only ignored spans can be kept.
+        kept_index = _DisjointSpans(kept)
+        kept += Span.drop_overlapping_spans([span for span in dropped if not kept_index.overlapping(span)])
+
+        # A span that partly overlaps a kept span of another filter, and is inside none, is restored.
+        kept_index = _DisjointSpans(kept)
+        kept_ids = {id(span) for span in kept}
+        candidates = list(kept)
+        for span in dropped:
+            if id(span) in kept_ids:
+                continue
+            others = kept_index.overlapping(span)
+            inside = any(
+                other.character_start <= span.character_start and span.character_end <= other.character_end
+                for other in others
+            )
+            if not inside and any(kind_of[id(other)] != kind_of[id(span)] for other in others):
+                candidates.append(span)
+
+        resolved: List[Span] = []
+        covered_to = 0
+        for span in sorted(candidates, key=lambda s: (s.character_start, -s.character_end)):
+            if span.character_end <= covered_to:
+                continue
+            if span.character_start < covered_to:
+                trimmed = span._trim_start(covered_to, text)
+                if trimmed is None:
+                    continue
+                span = trimmed
+            resolved.append(span)
+            covered_to = span.character_end
+
+        resolved_index = _DisjointSpans(resolved)
+        resolved += [span for span in ignored if not resolved_index.overlapping(span)]
+        return sorted(resolved, key=lambda s: s.character_start)
+
+    def _trim_start(self, start: int, text: str) -> Optional["Span"]:
+        """Return a copy that starts at the first non-whitespace character from *start*,
+        or None when what is left has no letter or digit."""
+        remaining = text[start : self.character_end].lstrip()
+        if not any(character.isalnum() for character in remaining):
+            return None
+        return replace(
+            self, character_start=self.character_end - len(remaining), text=remaining, trimmed_from=self
+        )
 
     @staticmethod
     def _rank(span: "Span") -> Tuple[int, float, int]:
         """Sort key that puts the longest span first, then the highest confidence, then the earliest start."""
         return (-(span.character_end - span.character_start), -span.confidence, span.character_start)
+
+
+class _DisjointSpans:
+    """Spans that do not overlap each other, for finding those that overlap a given span."""
+
+    def __init__(self, spans: List[Span]) -> None:
+        self._spans = sorted(spans, key=lambda s: s.character_start)
+        self._ends = [span.character_end for span in self._spans]
+
+    def overlapping(self, span: Span) -> List[Span]:
+        found = []
+        for index in range(bisect_right(self._ends, span.character_start), len(self._spans)):
+            if self._spans[index].character_start >= span.character_end:
+                break
+            found.append(self._spans[index])
+        return found
