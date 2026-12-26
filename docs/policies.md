@@ -362,6 +362,12 @@ policy = Policy.from_dict({
 
 An ignored value is left in the text, but a value another filter finds inside it, or partly overlapping it, is still replaced. With `https://intranet.example.com/.*` in `ignoredPatterns` and the `url` and `ssn` filters enabled, `https://intranet.example.com/?ssn=123-45-6789` becomes `https://intranet.example.com/?ssn={{{REDACTED-ssn}}}`. To keep the inner value too, ignore it as well.
 
+## Overlapping matches
+
+When matches of different filters overlap in part, the earlier one stays whole and the later one covers the text that is left, so no part of either stays in the output. With the `ssn` and `creditCard` filters, `412-34-5678 1234 5678 9` becomes `{{{REDACTED-ssn}}} {{{REDACTED-credit-card}}}`. The later match's strategy is chosen by its whole match, and its replacement is made from the text it still covers. The policy-level `ignored` and `ignoredPatterns` are compared with both.
+
+When one match is inside another, or both come from the same filter, one is kept: the longest, then the one with the highest confidence, then the one that starts first. All custom `identifiers` count as one filter here, and so do all `dictionaries`, so where two of them overlap in part, **the text only the other one covers stays in the output**.
+
 ## ph-eye integration
 
 [ph-eye](https://github.com/philterd/ph-eye) is a standalone NER service that phileas-python can call to detect named entities such as person names. Alternatively, phileas-python can perform local on-device inference using [GLiNER](https://github.com/urchade/GLiNER) when `modelPath` points at a local model directory. When `modelPath` is set, detection runs on-device and no remote endpoint is called.
