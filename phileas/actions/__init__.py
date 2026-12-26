@@ -137,10 +137,14 @@ def _hash_sha256(strategy, config, filter_type, token, classification=""):
 
 
 def _last_4(strategy, config, filter_type, token, classification=""):
-    # Four characters or fewer would be revealed whole.
-    if len(token) <= 4:
+    # Keep the last four letters or digits. Separators such as spaces, hyphens,
+    # and dots between them are not counted, so a grouped value gives the same
+    # last four as the same value written without separators. Four or fewer
+    # letters or digits would be revealed whole, so the value is redacted.
+    alphanumeric = [character for character in token if character.isalnum()]
+    if len(alphanumeric) <= 4:
         return _redact(strategy, config, filter_type, token, classification)
-    return "*" * (len(token) - 4) + token[-4:]
+    return "*" * (len(token) - 4) + "".join(alphanumeric[-4:])
 
 
 def _truncate(strategy, config, filter_type, token, classification=""):

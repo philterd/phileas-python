@@ -137,6 +137,32 @@ class TestLast4:
         # The last four would be the whole value, so it is redacted.
         assert replace({"strategy": "LAST_4"}, "cc", "1234") == "{{{REDACTED-cc}}}"
 
+    @pytest.mark.parametrize(
+        "token,expected",
+        [
+            # Issue #202: separators among the last four are not counted.
+            ("GB82 WEST 1234 5698 7654 32", "*" * 23 + "5432"),
+            ("DE89 3704 0044 0532 0130 00", "*" * 23 + "3000"),
+            # With and without separators, the same last four.
+            ("GB82WEST12345698765432", "*" * 18 + "5432"),
+            ("4111-1111-1111-11", "*" * 13 + "1111"),
+            ("4111.1111.1111.11", "*" * 13 + "1111"),
+            # Existing results are unchanged where the last group has four digits.
+            ("123-45-6789", "*******6789"),
+            ("82-1234567", "******4567"),
+            ("912-34-5678", "*******5678"),
+            ("4111 1111 1111 1111", "*" * 15 + "1111"),
+        ],
+    )
+    def test_separators_are_not_counted(self, token, expected):
+        assert replace({"strategy": "LAST_4"}, "iban-code", token) == expected
+
+    @pytest.mark.parametrize("token", ["1-2-3-4", "12 34", "a.b.c.d", "12-3"])
+    def test_four_or_fewer_letters_or_digits_redacted(self, token):
+        # Separators do not count toward the four, so these would be revealed
+        # whole and are redacted instead.
+        assert replace({"strategy": "LAST_4"}, "cc", token) == "{{{REDACTED-cc}}}"
+
 
 # --- TRUNCATE ----------------------------------------------------------------
 
