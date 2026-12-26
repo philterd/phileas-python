@@ -346,6 +346,12 @@ class TestResolveOverlappingSpans:
         longer = _mk_span(0, 12, 0.5, "longer")
         assert Span.resolve_overlapping_spans([[self._ignored(2, 8, 0.9, "x")], [longer]]) == [longer]
 
+    def test_ignored_span_hides_only_spans_of_its_own_filter(self):
+        ignored = self._ignored(0, 13, 0.9, "x")
+        inner = _mk_span(0, 8, 0.9, "x")
+        assert Span.resolve_overlapping_spans([[ignored, inner]]) == [ignored]
+        assert Span.resolve_overlapping_spans([[ignored], [inner]]) == [inner]
+
     def test_partly_overlapped_ignored_span_is_dropped(self):
         other = _mk_span(8, 12, 0.5, "other")
         assert Span.resolve_overlapping_spans([[self._ignored(0, 10, 0.9, "x")], [other]]) == [other]
