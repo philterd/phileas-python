@@ -26,6 +26,7 @@ PhiSQL compiler's JSON shape.
 from __future__ import annotations
 
 import re
+from itertools import chain
 from typing import List, Tuple, Type
 
 from phileas.actions import DocumentState
@@ -126,7 +127,8 @@ class FilterService:
         document = DocumentState()
 
         identifiers = policy.identifiers or {}
-        spans: List[Span] = []
+        # One list of spans for each filter.
+        detected_spans: List[List[Span]] = []
 
         # Built-in entity filters (catalog-driven field resolution).
         for filter_cls, entity_name in _BUILTIN_FILTERS:
@@ -138,7 +140,7 @@ class FilterService:
                 continue
             strategies = self._strategies(_strategies_node(node, entity), policy)
             detected = filter_cls(node).detect(text, context)
-            spans.extend(self._apply_strategies(detected, strategies, node, context, document))
+            detected_spans.append(self._apply_strategies(detected, strategies, node, context, document))
 
         # Custom identifiers, dictionaries, and ph-eyes (list-valued sections).
         for field, filter_cls, strategies_field in _CUSTOM_SECTIONS:
@@ -147,12 +149,12 @@ class FilterService:
                     continue
                 strategies = self._strategies(node.get(strategies_field, []), policy)
                 detected = filter_cls(node).detect(text, context)
-                spans.extend(self._apply_strategies(detected, strategies, node, context, document))
+                detected_spans.append(self._apply_strategies(detected, strategies, node, context, document))
 
         # Policy-level allowlists: mark (but keep) matching spans as ignored.
         policy_ignored = set(policy.ignored)
         policy_ignored_patterns = [re.compile(p) for p in policy.ignored_patterns]
-        for span in spans:
+        for span in chain.from_iterable(detected_spans):
             if span.text in policy_ignored:
                 span.ignored = True
                 continue
@@ -161,7 +163,7 @@ class FilterService:
                     span.ignored = True
                     break
 
-        spans = Span.drop_overlapping_spans(spans)
+        spans = Span.resolve_overlapping_spans(detected_spans)
 
         filtered_text = self._apply_replacements(text, spans, context)
         return FilterResult(

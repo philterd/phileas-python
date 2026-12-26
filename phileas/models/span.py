@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import List
+from typing import List, Tuple
 
 
 @dataclass
@@ -51,17 +51,42 @@ class Span:
         if not spans:
             return spans
 
-        ordered = sorted(
-            spans,
-            key=lambda s: (
-                -(s.character_end - s.character_start),
-                -s.confidence,
-                s.character_start,
-            ),
-        )
         result: List[Span] = []
-        for span in ordered:
+        for span in sorted(spans, key=Span._rank):
             if not any(span.overlaps(kept) for kept in result):
                 result.append(span)
 
         return sorted(result, key=lambda s: s.character_start)
+
+    @staticmethod
+    def resolve_overlapping_spans(spans_by_filter: List[List["Span"]]) -> List["Span"]:
+        """Remove overlapping spans, without losing a span to another filter's ignored span.
+
+        *spans_by_filter* holds one list of spans for each filter. Spans are ranked as
+        in :meth:`drop_overlapping_spans`, except that an ignored span, whose text is
+        not replaced, hides only lower-ranked spans of its own filter. It is kept only
+        where it overlaps no span that is replaced. The result is sorted by start
+        position.
+        """
+        ranked = sorted(
+            ((span, index) for index, spans in enumerate(spans_by_filter) for span in spans),
+            key=lambda entry: Span._rank(entry[0]),
+        )
+        replaced: List[Span] = []
+        ignored: List[Tuple[Span, int]] = []
+        for span, index in ranked:
+            if any(span.overlaps(kept) for kept in replaced):
+                continue
+            if span.ignored:
+                ignored.append((span, index))
+            elif not any(index == other and span.overlaps(hidden_by) for hidden_by, other in ignored):
+                replaced.append(span)
+
+        # A span ranked below an ignored span can still have been replaced.
+        remaining = [span for span, _ in ignored if not any(span.overlaps(kept) for kept in replaced)]
+        return Span.drop_overlapping_spans(replaced + remaining)
+
+    @staticmethod
+    def _rank(span: "Span") -> Tuple[int, float, int]:
+        """Sort key that puts the longest span first, then the highest confidence, then the earliest start."""
+        return (-(span.character_end - span.character_start), -span.confidence, span.character_start)
