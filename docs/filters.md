@@ -38,7 +38,7 @@ Each span carries a confidence, which a strategy `condition` can test (`confiden
 |---|---|
 | `1.0` | `dictionaries` |
 | `0.95` | `bankRoutingNumber`, `ein` |
-| `0.9` | `age`, `bitcoinAddress`, `creditCard`, `emailAddress`, `ibanCode`, custom `identifiers`, `ipAddress`, `macAddress`, `ssn`, `vin`, and UPS and USPS `trackingNumber` |
+| `0.9` | `age`, `bitcoinAddress`, `creditCard`, `emailAddress`, `ibanCode`, custom `identifiers`, `ipAddress`, `macAddress`, `ssn` (lower when written [one digit to a box](#one-digit-to-a-box)), `vin`, and UPS and USPS `trackingNumber` |
 | `0.85` | `streetAddress` |
 | `0.8` | `currency`, `url` |
 | `0.75` | `date`, FedEx `trackingNumber`, and a `passportNumber` of a letter and 8 digits |
@@ -115,7 +115,7 @@ Detects major credit card number formats (Visa, Mastercard, American Express, Di
 
 ## ssn
 
-Detects US Social Security Numbers in `NNN-NN-NNNN`, `NNN NN NNNN`, and `NNNNNNNNN` formats.
+Detects US Social Security Numbers in `NNN-NN-NNNN`, `NNN NN NNNN`, and `NNNNNNNNN` formats, and [one digit to a box](#one-digit-to-a-box).
 
 The `NN-NNNNNNN` form is an EIN, not an SSN. Enable the [`ein`](#ein) filter to detect it. A policy that enables only `ssn` does not detect that shape.
 
@@ -126,6 +126,23 @@ The `NN-NNNNNNN` form is an EIN, not an SSN. Enable the [`ein`](#ein) filter to 
     }
 }
 ```
+
+### One digit to a box
+
+An SSN written one digit to a box, as in the SSN fields on Form 1040, comes out of a PDF with a space between every digit: `5 1 2 4 8 7 3 2 9`. These forms are detected, with the same exclusions as the others:
+
+| Form | Example | Confidence |
+|---|---|---|
+| One space between every digit | `5 1 2 4 8 7 3 2 9` | `0.75` |
+| Two or three spaces between the groups of boxes | `5 1 2  4 8  7 3 2 9` | `0.75` |
+| A hyphen between the groups, with an optional space on each side | `5 1 2 - 4 8 - 7 3 2 9` | `0.75` |
+| Two to four SSNs side by side, as in the dependents table on Form 1040 | `5 1 2 4 8 7 3 2 9 2 1 7 4 5 6 8 0 3` | `0.7` |
+
+The hyphen can be any of its Unicode substitutes, including the en dash. Both gaps between the groups must be the same.
+
+Each SSN written side by side gets its own span. Every nine digits in the run must be a valid SSN or an ITIN. An ITIN is not reported, because there is no ITIN filter, so **it stays in the output**. A run of any other length, or with a value that fails the checks, is not detected.
+
+Any row of nine single digits, such as scores in a table, can match these forms, and so can most rows of exactly 18, 27, or 36. The confidence is lower than `0.9` for this reason, so a strategy `condition` on `confidence` can leave them out.
 
 ---
 
