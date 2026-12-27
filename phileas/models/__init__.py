@@ -12,8 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from .cue import Cue
 from .span import Span
 from .filter_result import FilterResult
 from .evaluation_result import EvaluationResult, GroundTruthSpan
 
-__all__ = ["Span", "FilterResult", "EvaluationResult", "GroundTruthSpan"]
+__all__ = ["Cue", "Span", "FilterResult", "EvaluationResult", "GroundTruthSpan"]

@@ -584,6 +584,30 @@ The custom `identifiers` filter detects sensitive values with a user-supplied re
 | `caseSensitive` | bool | `true` | Whether matching is case-sensitive |
 | `groupNumber` | int | `0` | The capture group to extract as the matched value (`0` is the whole match) |
 | `validator` | string or object | none | An optional named, post-match validator (see below) |
+| `cueWords` | array of strings | none | Cue words, such as a form's label. A match is kept only when one of them comes before it (see below). An empty list or a blank cue word is an error |
+| `windowSize` | int | `5` | The number of tokens before a value in which a cue word must appear |
+
+### Cue words
+
+Some values have no fixed format, and only the label next to them says what they are, such as the control number on a W-2. With `cueWords`, a match is kept only when a cue word comes within `windowSize` tokens before it, or before the capture group when `groupNumber` is set. A cue word after the value does not count. Without `cueWords`, every match is kept. Every match in the window is kept, whatever its format, so a large window can also redact other values near the label.
+
+```python
+"identifiers": {
+    "identifiers": [
+        {
+            "classification": "w2-control-number",
+            "pattern": "\\b[0-9A-Z-]{4,}\\b",
+            "cueWords": ["Control number"],
+            "windowSize": 25,
+            "identifierFilterStrategies": [{"strategy": "REDACT"}]
+        }
+    ]
+}
+```
+
+With that policy, `Order 654321, control number 123456` redacts the second number and not the first. Cue words match case-insensitively as whole words, and a cue word of several words matches as a phrase. Punctuation may follow a cue word, as in `Control number:` or `Member#:`. The cue word itself is not redacted. A token is a run of characters with no spaces, except that `#` starts a new token, so punctuation on its own counts as one.
+
+Where a value overlaps one found by another identifier's cue words, the one whose cue word is nearest before it is kept. An empty `cueWords` list, or a blank cue word in it, raises `ValueError` when the policy is used, since no value could follow it.
 
 ### Validators
 
