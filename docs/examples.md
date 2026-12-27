@@ -48,7 +48,7 @@ policy = Policy.from_dict({
 
 result = service.filter(policy, "app", "doc-2", "Charged to card 4111 1111 1111 1111.")
 print(result.filtered_text)
-# Charged to card ***************1111.
+# Charged to card 1111.
 ```
 
 ---
@@ -179,11 +179,12 @@ text = (
 result = service.filter(policy, "app", "doc-7", text)
 print(result.filtered_text)
 # Name: Jane Smith, SSN: {{{REDACTED-ssn}}}, Phone: **************,
-# Email: {{{REDACTED-email-address}}}, Card: ***************0004.
+# Email: {{{REDACTED-email-address}}}, Card: 0004.
 ```
 
-`MASK` and `LAST_4` replace the whole matched span character for character, so the
-separators inside a number are masked along with its digits.
+`MASK` replaces the whole matched span character for character, so the
+separators inside a number are masked along with its digits. `LAST_4` keeps
+only the last four characters.
 
 ---
 

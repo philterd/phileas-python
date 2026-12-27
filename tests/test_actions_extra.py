@@ -128,7 +128,7 @@ class TestHashSha256:
 
 class TestLast4:
     def test_longer_than_4(self):
-        assert replace({"strategy": "LAST_4"}, "cc", "4111111111111111") == "************1111"
+        assert replace({"strategy": "LAST_4"}, "cc", "4111111111111111") == "1111"
 
     def test_shorter_than_4_redacted(self):
         assert replace({"strategy": "LAST_4"}, "cc", "12") == "{{{REDACTED-cc}}}"
@@ -136,6 +136,27 @@ class TestLast4:
     def test_exactly_4_redacted(self):
         # The last four would be the whole value, so it is redacted.
         assert replace({"strategy": "LAST_4"}, "cc", "1234") == "{{{REDACTED-cc}}}"
+
+    @pytest.mark.parametrize(
+        "token,expected",
+        [
+            # Issue #204: only the last four, no asterisks, as in Java and .NET.
+            ("412-55-9832", "9832"),
+            ("82-1234567", "4567"),
+            ("4111 1111 1111 1111", "1111"),
+        ],
+    )
+    def test_no_asterisks(self, token, expected):
+        assert replace({"strategy": "LAST_4"}, "ssn", token) == expected
+
+    def test_truncate_trailing_keeps_asterisks(self):
+        config = {
+            "strategy": "TRUNCATE",
+            "truncateLeaveCharacters": 4,
+            "truncateDirection": "TRAILING",
+            "truncateCharacter": "*",
+        }
+        assert replace(config, "ssn", "412-55-9832") == "*******9832"
 
 
 # --- TRUNCATE ----------------------------------------------------------------

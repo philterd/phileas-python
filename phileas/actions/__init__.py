@@ -137,10 +137,13 @@ def _hash_sha256(strategy, config, filter_type, token, classification=""):
 
 
 def _last_4(strategy, config, filter_type, token, classification=""):
-    # Four characters or fewer would be revealed whole.
+    # Keep only the last four characters, as Phileas (Java) and phileas-dotnet
+    # do. Four characters or fewer would be revealed whole, so the value is
+    # redacted. To keep asterisks in place of the removed characters, use
+    # TRUNCATE with truncateLeaveCharacters 4 and truncateDirection TRAILING.
     if len(token) <= 4:
         return _redact(strategy, config, filter_type, token, classification)
-    return "*" * (len(token) - 4) + token[-4:]
+    return token[-4:]
 
 
 def _truncate(strategy, config, filter_type, token, classification=""):

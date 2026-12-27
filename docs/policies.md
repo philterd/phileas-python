@@ -136,13 +136,15 @@ The set of valid strategies comes from the PhiSQL catalog. The `strategy` value 
 | `CRYPTO_REPLACE` | `ENCRYPT` | Encrypt the value (requires an externally-configured key); emits a stable marker in this engine | `{{{ENCRYPTED-ssn}}}` |
 | `FPE_ENCRYPT_REPLACE` | `FPE_ENCRYPT` | Format-preserving encryption (requires an externally-configured key); emits a stable marker in this engine | `{{{ENCRYPTED-ssn}}}` |
 | `HASH_SHA256_REPLACE` | `HASH_SHA256` | Replace with the SHA-256 hex digest of the matched value | `a665a4592...` |
-| `LAST_4` | `LAST_4` | Mask all but the last 4 characters | `****6789` |
+| `LAST_4` | `LAST_4` | Keep only the last 4 characters, as Phileas (Java) and phileas-dotnet do | `6789` |
 | `TRUNCATE` | `TRUNCATE` | Keep `truncateLeaveCharacters` characters (default 4) at one end and replace the rest with `truncateCharacter` | `john****` |
 | `TRUNCATE_TO_YEAR` | `TRUNCATE_TO_YEAR` | Reduce a detected date to just its year | `1990` |
 | `SHIFT` | `SHIFT` | Shift a detected date by a configurable number of years/months/days, or by a random amount with `shiftRandom` | `01/20/1995` |
 | `RELATIVE` | `RELATIVE` | Express a detected date relative to the current date; future dates are redacted unless `futureDates` is `true` | `3 years 2 months ago` |
 | `ABBREVIATE` | `ABBREVIATE` | Replace with the initials of each word | `J. S.` |
 | `MAP_REPLACE` | `MAP_REPLACE` | Replace from a lookup table, falling back to a generator and then to `fallbackStrategy` | `Joe's Ice Cream Shop` |
+
+`LAST_4` returns only the last four characters, with no asterisks in place of the rest: `SSN 412-55-9832` becomes `SSN 9832`. To keep asterisks, use `TRUNCATE` with `truncateLeaveCharacters: 4`, `truncateDirection: TRAILING`, and `truncateCharacter: "*"`, which gives `*******9832`.
 
 `CRYPTO_REPLACE` and `FPE_ENCRYPT_REPLACE` require an externally-configured key and emit a stable marker in this engine. A strategy never leaves the detected value in place: when it cannot be applied (an unrecognized or future date under `RELATIVE`, an unrecognized date under `SHIFT` or `TRUNCATE_TO_YEAR`, a value of 4 characters or fewer under `LAST_4`, or a filter type with no random generator under `RANDOM_REPLACE`), the value is redacted using the strategy's `redactionFormat`.
 
