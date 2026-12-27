@@ -16,7 +16,9 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from dataclasses import dataclass, field, replace
-from typing import List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
+
+from .cue import Cue
 
 
 @dataclass
@@ -36,6 +38,11 @@ class Span:
     classification: str = ""
     # The span as its filter found it, when this one was trimmed where it overlapped another.
     trimmed_from: Optional["Span"] = field(default=None, repr=False, compare=False)
+    # The cue word the span's value was found after, or None if it was not found by a cue word.
+    cue: Optional[Cue] = field(default=None, repr=False, compare=False)
+    # What found the cue word, when the filter type does not tell it apart: two custom
+    # identifiers share a type. None means the span's filter type.
+    cue_source: Any = field(default=None, repr=False, compare=False)
 
     def overlaps(self, other: "Span") -> bool:
         """Return True if this span overlaps with another span."""
@@ -76,12 +83,17 @@ class Span:
         - Where spans of different filters overlap in part, the earlier one stays whole
           and the later one is trimmed to the text the earlier does not cover. A trimmed
           span is a copy, with the original in ``trimmed_from``.
+        - A span found after a cue word gives way to an overlapping span of another
+          filter found after a nearer cue word, whatever their lengths, so the label
+          nearest the value says what it is. Two custom identifiers are told apart by
+          their ``cue_source``, as they can share a filter type.
 
         *kinds* names the kind of each filter. Filters of one kind do not trim each other's
         spans; one span is kept, as for spans of one filter. By default each is its own kind.
 
         The result is sorted by start position. The given spans are not modified.
         """
+        spans_by_filter = Span._drop_farther_cue_spans(spans_by_filter)
         filter_of = {id(span): index for index, spans in enumerate(spans_by_filter) for span in spans}
         kind_of = {key: kinds[index] if kinds else index for key, index in filter_of.items()}
         spans = [span for spans in spans_by_filter for span in spans]
@@ -138,6 +150,54 @@ class Span:
         resolved_index = _DisjointSpans(resolved)
         resolved += [span for span in ignored if not resolved_index.overlapping(span)]
         return sorted(resolved, key=lambda s: s.character_start)
+
+    @staticmethod
+    def _drop_farther_cue_spans(spans_by_filter: List[List["Span"]]) -> List[List["Span"]]:
+        """The spans without those that overlap a span of another filter, changing
+        the text, found after a nearer cue word (see ``cue``), as in Phileas (Java).
+        A span that changes no text does not outrank one of another filter, as in
+        the rest of the resolution. The given lists are not modified."""
+        cue_spans = sorted(
+            (span for spans in spans_by_filter for span in spans if span.cue is not None),
+            key=lambda s: s.character_start,
+        )
+        if len(cue_spans) < 2:
+            return spans_by_filter
+
+        yielding = set()
+        active: List[Span] = []
+        for span in cue_spans:
+            active = [other for other in active if other.character_end > span.character_start]
+            for other in active:
+                if not span.overlaps(other):
+                    continue
+                if Span._has_nearer_cue(other, span):
+                    yielding.add(id(span))
+                if Span._has_nearer_cue(span, other):
+                    yielding.add(id(other))
+            active.append(span)
+
+        if not yielding:
+            return spans_by_filter
+        return [
+            [span for span in spans if id(span) not in yielding] for spans in spans_by_filter
+        ]
+
+    @staticmethod
+    def _has_nearer_cue(other: "Span", span: "Span") -> bool:
+        """Whether *other*, changing the text, was found after a cue word nearer
+        than *span*'s, by another filter."""
+        return (
+            span.cue is not None
+            and other.cue is not None
+            and other.applied
+            and not other.ignored
+            and other._cue_source() != span._cue_source()
+            and other.cue.is_nearer_than(span.cue)
+        )
+
+    def _cue_source(self) -> Any:
+        return self.filter_type if self.cue_source is None else self.cue_source
 
     def _trim_start(self, start: int, text: str) -> Optional["Span"]:
         """Return a copy that starts at the first non-whitespace character from *start*,
