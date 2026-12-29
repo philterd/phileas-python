@@ -27,6 +27,8 @@ ignoredPatterns:
 | `ignored` | array of strings | Terms that are never replaced, regardless of the filter that matched them |
 | `ignoredPatterns` | array of regex strings | Regex patterns whose full matches are never replaced |
 | `config` | object | Policy-wide settings. Preserved on load and save; see [Analysis settings](#analysis-settings) and [Review sampling](#review-sampling) |
+| `crypto` | object | The key for `CRYPTO_REPLACE`; see [Encryption](#encryption) |
+| `fpe` | object | The key and tweak for `FPE_ENCRYPT_REPLACE`; see [Encryption](#encryption) |
 | `generators` | object | Named replacement generators used by `MAP_REPLACE` |
 
 !!! note "Catalog-derived field names"
@@ -133,8 +135,8 @@ The set of valid strategies comes from the PhiSQL catalog. The `strategy` value 
 | `MASK` | `MASK` | Replace every character with `maskCharacter` (default `*`) | `***@*******.***` |
 | `RANDOM_REPLACE` | `RANDOM_REPLACE` | Replace with a randomly generated value of the same type | `jane@domain.org` |
 | `STATIC_REPLACE` | `STATIC_REPLACE` | Replace with a fixed string | `[REMOVED]` |
-| `CRYPTO_REPLACE` | `ENCRYPT` | Replace with a marker. This library does not encrypt the value | `{{{ENCRYPTED-ssn}}}` |
-| `FPE_ENCRYPT_REPLACE` | `FPE_ENCRYPT` | Replace with a marker. This library does not encrypt the value | `{{{FPE-ENCRYPTED-ssn}}}` |
+| `CRYPTO_REPLACE` | `ENCRYPT` | Replace with the AES-GCM encrypted value; see [Encryption](#encryption) | `{{q83v...}}` |
+| `FPE_ENCRYPT_REPLACE` | `FPE_ENCRYPT` | Replace with an encrypted value in the same format; see [Encryption](#encryption) | `062-69-7496` |
 | `HASH_SHA256_REPLACE` | `HASH_SHA256` | Replace with the SHA-256 hex digest of the matched value | `a665a4592...` |
 | `LAST_4` | `LAST_4` | Mask all but the last 4 characters | `****6789` |
 | `TRUNCATE` | `TRUNCATE` | Keep `truncateLeaveCharacters` characters (default 4) at one end and replace the rest with `truncateCharacter` | `john****` |
@@ -144,7 +146,7 @@ The set of valid strategies comes from the PhiSQL catalog. The `strategy` value 
 | `ABBREVIATE` | `ABBREVIATE` | Replace with the initials of each word | `J. S.` |
 | `MAP_REPLACE` | `MAP_REPLACE` | Replace from a lookup table, falling back to a generator and then to `fallbackStrategy` | `Joe's Ice Cream Shop` |
 
-`CRYPTO_REPLACE` and `FPE_ENCRYPT_REPLACE` do not encrypt in this library: each replaces the value with a marker, which cannot be reversed. A strategy never leaves the detected value in place: when it cannot be applied (an unrecognized or future date under `RELATIVE`, an unrecognized date under `SHIFT` or `TRUNCATE_TO_YEAR`, a value of 4 characters or fewer under `LAST_4`, or a filter type with no random generator under `RANDOM_REPLACE`), the value is redacted using the strategy's `redactionFormat`.
+`CRYPTO_REPLACE` and `FPE_ENCRYPT_REPLACE` need a key in the policy; see [Encryption](#encryption). A strategy never leaves the detected value in place: when it cannot be applied (an unrecognized or future date under `RELATIVE`, an unrecognized date under `SHIFT` or `TRUNCATE_TO_YEAR`, a value of 4 characters or fewer under `LAST_4`, a value `FPE_ENCRYPT_REPLACE` does not support, or a filter type with no random generator under `RANDOM_REPLACE`), the value is redacted using the strategy's `redactionFormat`.
 
 ### Strategy options
 
@@ -177,6 +179,54 @@ color: black
 - **`condition`** — optional expression that must evaluate to `true` for this strategy to be applied. See [Conditions](#conditions) below.
 - **`mappings` / `mappingFiles` / `caseSensitive` / `generator` / `fallbackStrategy`** — used by `MAP_REPLACE`. See [MAP_REPLACE](#map_replace) below.
 - **`color`** — colour of the bar drawn over a redacted span when a policy is used to render a PDF or image. Accepted and ignored here: phileas-python redacts text, so `color` never changes its output. It is kept so one policy can be shared with the PDF-capable Java engine.
+
+## Encryption
+
+`CRYPTO_REPLACE` and `FPE_ENCRYPT_REPLACE` replace a value with an encrypted one, which can be decrypted with the same key. Both match Phileas (Java), so a value encrypted by one can be decrypted by the other. They need the `crypto` extra:
+
+```bash
+pip install "phileas-redact[crypto]"
+```
+
+```yaml
+name: encrypted
+crypto:
+  key: env:PHILEAS_CRYPTO_KEY
+fpe:
+  key: env:PHILEAS_FPE_KEY
+  tweak: env:PHILEAS_FPE_TWEAK
+identifiers:
+  emailAddress:
+    emailAddressFilterStrategies:
+      - strategy: CRYPTO_REPLACE
+  ssn:
+    ssnFilterStrategies:
+      - strategy: FPE_ENCRYPT_REPLACE
+```
+
+| Setting | Value |
+|---|---|
+| `crypto.key`, `fpe.key` | A 128-, 192-, or 256-bit key in hexadecimal |
+| `fpe.tweak` | 56 or 64 bits in hexadecimal (14 or 16 characters) |
+
+`env:NAME` reads the value from the environment variable `NAME` when a filter uses it, which keeps the key out of the policy. Put a key written in a YAML policy in quotes. A `crypto.iv` is accepted and not used. If the key or tweak is missing, its variable is not set, or it is not valid, `filter` raises `ValueError`, even when the text has nothing to encrypt.
+
+`CRYPTO_REPLACE` uses AES-GCM and writes `{{`, the Base64 of the nonce, ciphertext, and tag, and `}}`. The nonce is random, so the same value encrypts differently each time. Within a context, `FilterService` reuses a value's first replacement, so a repeated value has the same replacement there.
+
+`FPE_ENCRYPT_REPLACE` uses FF3. Digits stay digits, letters stay letters in the same case, and other characters are kept, so `123-45-6789` becomes another value of that shape. The same value always encrypts to the same result, which shows that two values are equal. A value with a letter or digit outside ASCII, or whose letters and digits allow fewer than a million values (such as a five-digit ZIP code) or more than 10^56, is redacted instead and cannot be recovered.
+
+A context also keeps replacements made with an earlier key. After changing a key, use a new context, and keep the old key for as long as you need to decrypt values made with it.
+
+To decrypt a value:
+
+```python
+from phileas import encryption
+
+encryption.decrypt(replacement, key)
+encryption.format_preserving_decrypt(replacement, key, tweak)
+```
+
+`decrypt` raises `ValueError` if the key is wrong or the value was changed. `format_preserving_decrypt` cannot detect either, and returns a wrong value.
 
 ## MAP_REPLACE
 

@@ -200,7 +200,7 @@ class FilterService:
                     return True
 
         return [
-            Strategy.from_dict(s, generators, contains_pii)
+            Strategy.from_dict(s, generators, contains_pii, policy.crypto, policy.fpe)
             for s in (raw or [])
             if isinstance(s, dict)
         ]

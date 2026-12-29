@@ -138,6 +138,8 @@ Serialise the policy to a YAML string.
 | `identifiers` | `dict` | Raw Phileas-JSON `identifiers` object — a plain `dict` mapping each entity field name to its filter node |
 | `ignored` | `list[str]` | Global ignore list — a flat list of strings, parsed from the PhiSQL `ignored` shape (a list of `{"terms": [...]}` objects) |
 | `ignored_patterns` | `list[str]` | Global ignore patterns — a flat list of regex strings, parsed from the PhiSQL `ignoredPatterns` shape (a list of `{"pattern": "..."}` objects) |
+| `crypto` | `dict` or `None` | Raw `crypto` object, with the key for `CRYPTO_REPLACE`. An `env:NAME` value is kept as written. See [Encryption](policies.md#encryption) |
+| `fpe` | `dict` or `None` | Raw `fpe` object, with the key and tweak for `FPE_ENCRYPT_REPLACE` |
 | `review_sampling_rate` | `float` | Read-only. `config.review.samplingRate`, or `0.0` when absent. A value that is not a number from `0.0` to `1.0` raises `ValueError` when the policy is constructed or loaded. See [Review sampling](policies.md#review-sampling) |
 
 `Policy.identifiers` is a plain `dict` holding the raw Phileas-JSON `identifiers` object (entity field name → filter node); there is no `Identifiers` class.
@@ -229,7 +231,7 @@ The valid `strategy` values come from the PhiSQL catalog (the `strategy` value i
 
 `REDACT`, `MASK`, `RANDOM_REPLACE`, `STATIC_REPLACE`, `CRYPTO_REPLACE`, `FPE_ENCRYPT_REPLACE`, `HASH_SHA256_REPLACE`, `LAST_4`, `TRUNCATE`, `TRUNCATE_TO_YEAR`, `SHIFT`, `RELATIVE`, `ABBREVIATE`.
 
-`CRYPTO_REPLACE` and `FPE_ENCRYPT_REPLACE` do not encrypt in this library: each replaces the value with a marker, which cannot be reversed. `RELATIVE` expresses a date relative to the current date. A strategy that cannot be applied to a value redacts it rather than leaving it in place.
+`CRYPTO_REPLACE` and `FPE_ENCRYPT_REPLACE` need a key in the policy; see [Encryption](policies.md#encryption). `RELATIVE` expresses a date relative to the current date. A strategy that cannot be applied to a value redacts it rather than leaving it in place.
 
 ### Constructor
 

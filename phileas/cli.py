@@ -135,7 +135,11 @@ def main(argv: list[str] | None = None) -> int:
     document_id = args.document_id or str(uuid.uuid4())
 
     service = FilterService()
-    result = service.filter(policy, args.context, document_id, text)
+    try:
+        result = service.filter(policy, args.context, document_id, text)
+    except (ValueError, ImportError) as exc:
+        # Such as an encryption key that is missing or cannot be used.
+        parser.error(f"Could not apply the policy in '{args.policy}': {exc}")
 
     # Write filtered text
     if args.output:

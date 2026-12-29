@@ -67,6 +67,12 @@ dev = [
     "pytest>=7.0",
     # Validates policies against the redaction policy schema phisql ships.
     "jsonschema>=4.18",
+    # The crypto extra, which the encryption tests need.
+    "cryptography>=42.0",
+]
+# CRYPTO_REPLACE and FPE_ENCRYPT_REPLACE.
+crypto = [
+    "cryptography>=42.0",
 ]
 gliner = [
     "gliner>=0.1.0",

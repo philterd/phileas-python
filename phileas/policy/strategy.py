@@ -31,6 +31,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+from phileas import encryption
 from phileas.actions import DEFAULT_REDACTION_FORMAT, get_replacement
 from .conditions import evaluate
 
@@ -43,6 +44,8 @@ class Strategy:
         config: Optional[dict] = None,
         generators: Optional[dict] = None,
         contains_pii=None,
+        crypto: Optional[dict] = None,
+        fpe: Optional[dict] = None,
     ) -> None:
         self.config = dict(config) if config else {"strategy": "REDACT"}
         self.strategy = self.config.get("strategy", "REDACT")
@@ -52,6 +55,16 @@ class Strategy:
             from .map_replace import MapReplaceResolver
 
             self.map_replace = MapReplaceResolver(self.config, generators, contains_pii)
+        self._crypto = crypto
+        self._fpe = fpe
+        # Refuse a missing or unusable key now, whether or not the text has a value to encrypt.
+        effective = self.map_replace.fallback if self.map_replace is not None else self.strategy
+        if effective == "CRYPTO_REPLACE":
+            encryption.require_cryptography()
+            encryption.crypto_key(crypto)
+        elif effective == "FPE_ENCRYPT_REPLACE":
+            encryption.require_cryptography()
+            encryption.fpe_key_and_tweak(fpe)
         # Canonical key is ``condition`` (singular), matching the schema and the
         # Java/.NET runtimes; ``conditions`` is a deprecated alias.
         condition = self.config.get("condition")
@@ -60,8 +73,17 @@ class Strategy:
         self.condition = condition or ""
 
     @classmethod
-    def from_dict(cls, data: dict, generators: Optional[dict] = None, contains_pii=None) -> "Strategy":
-        return cls(data, generators, contains_pii)
+    def from_dict(
+        cls,
+        data: dict,
+        generators: Optional[dict] = None,
+        contains_pii=None,
+        crypto: Optional[dict] = None,
+        fpe: Optional[dict] = None,
+    ) -> "Strategy":
+        """Raises ``ValueError`` if the strategy encrypts and *crypto* or *fpe*, the policy's
+        object of that name, has no usable key."""
+        return cls(data, generators, contains_pii, crypto, fpe)
 
     @classmethod
     def default(cls) -> "Strategy":
@@ -94,10 +116,12 @@ class Strategy:
             if replacement is not None:
                 return replacement
             return get_replacement(
-                self.map_replace.fallback, self.config, filter_type, token, classification
+                self.map_replace.fallback, self.config, filter_type, token, classification,
+                crypto=self._crypto, fpe=self._fpe,
             )
         return get_replacement(
-            self.strategy, self.config, filter_type, token, classification, context, context_service, document
+            self.strategy, self.config, filter_type, token, classification, context, context_service, document,
+            crypto=self._crypto, fpe=self._fpe,
         )
 
     def to_dict(self) -> dict:

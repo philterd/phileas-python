@@ -193,15 +193,14 @@ class TestShiftStrategy:
         assert replace(config, "date", "not-a-date") == "[date]"
 
 
-# --- Markers ------------------------------------------------------------------
+# --- Strategies that need a key, and TRUNCATE_TO_YEAR -------------------------
 
 
-class TestMarkers:
-    def test_crypto_replace_marker(self):
-        assert replace({"strategy": "CRYPTO_REPLACE"}, "ssn", "x") == "{{{ENCRYPTED-ssn}}}"
-
-    def test_fpe_encrypt_replace_marker(self):
-        assert replace({"strategy": "FPE_ENCRYPT_REPLACE"}, "ssn", "x") == "{{{FPE-ENCRYPTED-ssn}}}"
+class TestKeyedStrategies:
+    @pytest.mark.parametrize("enum", ["CRYPTO_REPLACE", "FPE_ENCRYPT_REPLACE"])
+    def test_without_a_key_raises(self, enum):
+        with pytest.raises(ValueError):
+            replace({"strategy": enum}, "ssn", "x")
 
     def test_truncate_to_year_strategy(self):
         assert replace({"strategy": "TRUNCATE_TO_YEAR"}, "date", "01/05/2020") == "2020"
