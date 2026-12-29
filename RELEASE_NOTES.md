@@ -2,6 +2,8 @@
 
 Notable changes to the `phileas-redact` package, most recent first.
 
+## Unreleased
+
 ## Version 1.1.0 - 2026-12-29
 
 The first release since 1.0.0.

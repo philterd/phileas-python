@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "phileas-redact"
-version = "1.1.0"
+version = "1.2.0"
 description = "A Python library to deidentify and redact PII, PHI, and other sensitive information from text"
 readme = "README.md"
 license = {text = "Apache-2.0"}
