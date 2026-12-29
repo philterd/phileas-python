@@ -133,8 +133,8 @@ The set of valid strategies comes from the PhiSQL catalog. The `strategy` value 
 | `MASK` | `MASK` | Replace every character with `maskCharacter` (default `*`) | `***@*******.***` |
 | `RANDOM_REPLACE` | `RANDOM_REPLACE` | Replace with a randomly generated value of the same type | `jane@domain.org` |
 | `STATIC_REPLACE` | `STATIC_REPLACE` | Replace with a fixed string | `[REMOVED]` |
-| `CRYPTO_REPLACE` | `ENCRYPT` | Encrypt the value (requires an externally-configured key); emits a stable marker in this engine | `{{{ENCRYPTED-ssn}}}` |
-| `FPE_ENCRYPT_REPLACE` | `FPE_ENCRYPT` | Format-preserving encryption (requires an externally-configured key); emits a stable marker in this engine | `{{{ENCRYPTED-ssn}}}` |
+| `CRYPTO_REPLACE` | `ENCRYPT` | Replace with a marker. This library does not encrypt the value | `{{{ENCRYPTED-ssn}}}` |
+| `FPE_ENCRYPT_REPLACE` | `FPE_ENCRYPT` | Replace with a marker. This library does not encrypt the value | `{{{FPE-ENCRYPTED-ssn}}}` |
 | `HASH_SHA256_REPLACE` | `HASH_SHA256` | Replace with the SHA-256 hex digest of the matched value | `a665a4592...` |
 | `LAST_4` | `LAST_4` | Mask all but the last 4 characters | `****6789` |
 | `TRUNCATE` | `TRUNCATE` | Keep `truncateLeaveCharacters` characters (default 4) at one end and replace the rest with `truncateCharacter` | `john****` |
@@ -144,7 +144,7 @@ The set of valid strategies comes from the PhiSQL catalog. The `strategy` value 
 | `ABBREVIATE` | `ABBREVIATE` | Replace with the initials of each word | `J. S.` |
 | `MAP_REPLACE` | `MAP_REPLACE` | Replace from a lookup table, falling back to a generator and then to `fallbackStrategy` | `Joe's Ice Cream Shop` |
 
-`CRYPTO_REPLACE` and `FPE_ENCRYPT_REPLACE` require an externally-configured key and emit a stable marker in this engine. A strategy never leaves the detected value in place: when it cannot be applied (an unrecognized or future date under `RELATIVE`, an unrecognized date under `SHIFT` or `TRUNCATE_TO_YEAR`, a value of 4 characters or fewer under `LAST_4`, or a filter type with no random generator under `RANDOM_REPLACE`), the value is redacted using the strategy's `redactionFormat`.
+`CRYPTO_REPLACE` and `FPE_ENCRYPT_REPLACE` do not encrypt in this library: each replaces the value with a marker, which cannot be reversed. A strategy never leaves the detected value in place: when it cannot be applied (an unrecognized or future date under `RELATIVE`, an unrecognized date under `SHIFT` or `TRUNCATE_TO_YEAR`, a value of 4 characters or fewer under `LAST_4`, or a filter type with no random generator under `RANDOM_REPLACE`), the value is redacted using the strategy's `redactionFormat`.
 
 ### Strategy options
 
