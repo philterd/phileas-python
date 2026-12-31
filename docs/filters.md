@@ -515,7 +515,7 @@ See [Policies – ph-eye integration](policies.md#ph-eye-integration) for all co
 
 ## dictionaries
 
-The `dictionaries` filter lets you supply a list of terms that should be detected and replaced in text. Matching is case-insensitive and is constrained to whole-word boundaries so that a term like `John` does not match inside `Johnson`.
+The `dictionaries` filter lets you supply a list of terms that should be detected and replaced in text. Matching is case-insensitive and is constrained to whole-word boundaries so that a term like `John` does not match inside `Johnson`. Between the words of a term, any run of whitespace matches any other, so `Jane Smith` is found when a line break, tab, extra space, or non-breaking space separates the words in the text; the span covers the text as written, including its line break. Words with punctuation between them, such as `Jane, Smith`, are not matched.
 
 Internally the filter uses a **Bloom filter** for fast O(1) rejection of tokens that are definitely not in the dictionary, followed by an exact-set lookup to eliminate any Bloom false-positives. This makes the filter efficient even for large term lists.
 

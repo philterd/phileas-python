@@ -78,14 +78,21 @@ class DictionaryFilter(BaseFilter):
         self._classification = config.get("classification") or ""
 
         terms: List[str] = list(config.get("terms", []) or [])
-        self._terms_set = {t.lower() for t in terms}
-        self._bloom = BloomFilter(capacity=max(len(terms), 1))
-        for term in terms:
+        # A run of whitespace in a term matches any run of whitespace in the
+        # text, so a name wrapped across lines is still found. Terms and
+        # matches are compared with each run changed to one space.
+        normalized_terms = [" ".join(t.split()) for t in terms]
+        normalized_terms = [t for t in normalized_terms if t]
+        self._terms_set = {t.lower() for t in normalized_terms}
+        self._bloom = BloomFilter(capacity=max(len(normalized_terms), 1))
+        for term in normalized_terms:
             self._bloom.add(term.lower())
-        if terms:
-            sorted_terms = sorted(terms, key=len, reverse=True)
+        if normalized_terms:
+            sorted_terms = sorted(normalized_terms, key=len, reverse=True)
             self._pattern: Optional[re.Pattern] = re.compile(
-                r"(?<!\w)(" + "|".join(re.escape(t) for t in sorted_terms) + r")(?!\w)",
+                r"(?<!\w)("
+                + "|".join(r"\s+".join(re.escape(part) for part in t.split(" ")) for t in sorted_terms)
+                + r")(?!\w)",
                 re.IGNORECASE,
             )
         else:
@@ -97,9 +104,10 @@ class DictionaryFilter(BaseFilter):
         spans: List[Span] = []
         for match in self._pattern.finditer(text):
             token = match.group(0)
-            if token.lower() not in self._bloom:
+            normalized = " ".join(token.split()).lower()
+            if normalized not in self._bloom:
                 continue
-            if token.lower() not in self._terms_set:
+            if normalized not in self._terms_set:
                 continue
             spans.append(
                 Span(
