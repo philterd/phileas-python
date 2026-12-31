@@ -18,6 +18,12 @@ phileas depends on the [`phisql`](https://pypi.org/project/phisql/) package. The
 pip install phileas-redact
 ```
 
+To use the `CRYPTO_REPLACE` or `FPE_ENCRYPT_REPLACE` strategy, install the `crypto` extra:
+
+```bash
+pip install "phileas-redact[crypto]"
+```
+
 ## Install in development mode
 
 Clone the repository and install with the `dev` extras to get the testing dependencies:

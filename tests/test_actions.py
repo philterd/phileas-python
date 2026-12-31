@@ -71,9 +71,9 @@ class TestActions:
     def test_truncate_to_year(self):
         assert replace({"strategy": "TRUNCATE_TO_YEAR"}, "date", "01/05/2020") == "2020"
 
-    def test_encrypt_marker(self):
-        # ENCRYPT requires an externally configured key; the engine emits a marker.
-        assert replace({"strategy": "CRYPTO_REPLACE"}, "ssn", "x") == "{{{ENCRYPTED-ssn}}}"
+    def test_encrypt_without_a_key_raises(self):
+        with pytest.raises(ValueError):
+            replace({"strategy": "CRYPTO_REPLACE"}, "ssn", "x")
 
     def test_unknown_strategy_raises(self):
         with pytest.raises(ValueError):

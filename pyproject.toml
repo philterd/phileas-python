@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "phileas-redact"
-version = "1.1.0"
+version = "1.2.0"
 description = "A Python library to deidentify and redact PII, PHI, and other sensitive information from text"
 readme = "README.md"
 license = {text = "Apache-2.0"}
@@ -67,6 +67,12 @@ dev = [
     "pytest>=7.0",
     # Validates policies against the redaction policy schema phisql ships.
     "jsonschema>=4.18",
+    # The crypto extra, which the encryption tests need.
+    "cryptography>=42.0",
+]
+# CRYPTO_REPLACE and FPE_ENCRYPT_REPLACE.
+crypto = [
+    "cryptography>=42.0",
 ]
 gliner = [
     "gliner>=0.1.0",

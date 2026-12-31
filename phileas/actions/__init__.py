@@ -28,9 +28,8 @@ The ``SHIFT`` handler also takes the filter context, the context service, where
 it keeps a context's random date shift, and the :class:`DocumentState` of the
 filter call, where it keeps the call's random date shift.
 
-Strategies that require externally-configured key material — ``ENCRYPT``
-(CRYPTO_REPLACE), ``FPE_ENCRYPT`` (FPE_ENCRYPT_REPLACE) — are not executed by
-this reference engine; they emit a stable marker.
+``ENCRYPT`` (CRYPTO_REPLACE) and ``FPE_ENCRYPT`` (FPE_ENCRYPT_REPLACE) also take
+the policy's ``crypto`` or ``fpe`` object, and raise ValueError without a usable key.
 
 A handler never returns the original token: when a strategy cannot be applied
 to a value (an unparseable date, a value too short to reduce, a filter type
@@ -40,13 +39,17 @@ with no anonymization service) the value is redacted instead.
 from __future__ import annotations
 
 import hashlib
+import logging
 from datetime import date
 from typing import Callable, Dict, Optional, Tuple
 
 from phisql.catalog import Strategy
 
+from phileas import encryption
 from phileas.catalog import get_catalog
 from .date_ops import parse_date, random_shift_days, relative_date, shift_date, truncate_to_year
+
+logger = logging.getLogger(__name__)
 
 DEFAULT_REDACTION_FORMAT = "{{{REDACTED-%t}}}"
 
@@ -121,15 +124,21 @@ def _static_replace(strategy, config, filter_type, token, classification=""):
     return config.get(_field(strategy, "value", "staticReplacement"), "")
 
 
-def _encrypt(strategy, config, filter_type, token, classification=""):
-    # CRYPTO_REPLACE needs a key configured via PhiSQL "CONFIGURE CRYPTO"; this
-    # reference engine does not perform encryption and emits a stable marker.
-    return "{{{ENCRYPTED-%t}}}".replace("%t", filter_type)
+def _encrypt(strategy, config, filter_type, token, classification="", crypto=None):
+    return "{{" + encryption.encrypt(token, encryption.crypto_key(crypto)) + "}}"
 
 
-def _fpe_encrypt(strategy, config, filter_type, token, classification=""):
-    # FPE_ENCRYPT_REPLACE needs a key + tweak configured via "CONFIGURE FPE".
-    return "{{{FPE-ENCRYPTED-%t}}}".replace("%t", filter_type)
+def _fpe_encrypt(strategy, config, filter_type, token, classification="", fpe=None):
+    key, tweak = encryption.fpe_key_and_tweak(fpe)
+    try:
+        return encryption.format_preserving_encrypt(token, key, tweak)
+    except encryption.FormatPreservingEncryptionError as error:
+        # The token is not logged.
+        logger.warning(
+            "Could not format-preserving encrypt a %s value; falling back to redaction. Reason: %s",
+            filter_type, error,
+        )
+        return _redact(strategy, config, filter_type, token, classification)
 
 
 def _hash_sha256(strategy, config, filter_type, token, classification=""):
@@ -310,15 +319,18 @@ def get_replacement(
     context: str = "",
     context_service=None,
     document: Optional[DocumentState] = None,
+    crypto: Optional[dict] = None,
+    fpe: Optional[dict] = None,
 ) -> str:
     """Computes the replacement for *token* under the strategy *phileas_enum*.
 
     *classification* is the span's label, used for ``%l`` in a redaction format.
     *context*, *context_service* and *document* are passed to the strategies that
     keep a value per context or per filter call: ``SHIFT`` keeps its random date
-    shift there.
+    shift there. *crypto* and *fpe* are the policy's objects of those names, for
+    ``CRYPTO_REPLACE`` and ``FPE_ENCRYPT_REPLACE``.
 
-    Raises ValueError if the enum is not a catalog strategy this engine
+    Raises ValueError if a key is missing or cannot be used, or if the enum is not a catalog strategy this engine
     implements.
     """
     entry = _get_registry().get(phileas_enum)
@@ -327,4 +339,8 @@ def get_replacement(
     strategy, handler = entry
     if handler is _shift:
         return _shift(strategy, config, filter_type, token, classification, context, context_service, document)
+    if handler is _encrypt:
+        return _encrypt(strategy, config, filter_type, token, classification, crypto)
+    if handler is _fpe_encrypt:
+        return _fpe_encrypt(strategy, config, filter_type, token, classification, fpe)
     return handler(strategy, config, filter_type, token, classification)

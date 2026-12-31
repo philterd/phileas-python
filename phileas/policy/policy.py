@@ -76,6 +76,8 @@ class Policy:
         generators: dict | None = None,
         config: dict | None = None,
         metadata: dict | None = None,
+        crypto: dict | None = None,
+        fpe: dict | None = None,
     ) -> None:
         self.name = name
         #: Raw ``metadata`` object, kept as-is so keys the engine does not know
@@ -93,6 +95,11 @@ class Policy:
         self.generators: dict = generators if generators is not None else {}
         #: Raw ``config`` object, kept whole so nothing in it is dropped.
         self.config: dict = config if config is not None else {}
+        #: Raw ``crypto`` and ``fpe`` objects, with the keys for CRYPTO_REPLACE and
+        #: FPE_ENCRYPT_REPLACE. An ``env:NAME`` value is kept as written, and is read
+        #: from the environment only when a filter uses it.
+        self.crypto: dict | None = crypto
+        self.fpe: dict | None = fpe
         # Refuse an invalid config.review.samplingRate when the policy is loaded.
         self.review_sampling_rate  # noqa: B018
 
@@ -106,6 +113,8 @@ class Policy:
             generators=data.get("generators", {}) or {},
             config=data.get("config", {}) or {},
             metadata=data.get("metadata"),
+            crypto=data.get("crypto"),
+            fpe=data.get("fpe"),
         )
 
     def _analysis_flag(self, name: str) -> bool:
@@ -169,6 +178,8 @@ class Policy:
             "ignoredPatterns": [{"pattern": p} for p in self.ignored_patterns],
             **({"generators": self.generators} if self.generators else {}),
             **({"config": self.config} if self.config else {}),
+            **({"crypto": self.crypto} if self.crypto is not None else {}),
+            **({"fpe": self.fpe} if self.fpe is not None else {}),
         }
         if self.metadata is not None:
             data["metadata"] = self.metadata
