@@ -112,6 +112,11 @@ def _strategies_node(node: dict, entity) -> list:
     return []
 
 
+def _normalize_whitespace(value: str) -> str:
+    """Change each run of whitespace to one space, for ignored-term matching."""
+    return " ".join(value.split())
+
+
 class FilterService:
     def __init__(self, context_service: AbstractContextService | None = None) -> None:
         self._context_service = (
@@ -159,11 +164,11 @@ class FilterService:
                 detected_spans.append(self._apply_strategies(detected, strategies, node, context, document, chosen))
 
         # Policy-level allowlists: mark (but keep) matching spans as ignored.
-        policy_ignored = set(policy.ignored)
+        policy_ignored = {_normalize_whitespace(t) for t in policy.ignored}
         policy_ignored_patterns = [re.compile(p) for p in policy.ignored_patterns]
 
         def is_ignored(span: Span) -> bool:
-            return span.text in policy_ignored or any(p.fullmatch(span.text) for p in policy_ignored_patterns)
+            return _normalize_whitespace(span.text) in policy_ignored or any(p.fullmatch(span.text) for p in policy_ignored_patterns)
 
         for span in chain.from_iterable(detected_spans):
             span.ignored = span.ignored or is_ignored(span)
@@ -249,7 +254,7 @@ class FilterService:
         the span is dropped; when no strategies are configured, a default
         REDACT applies. The strategy used is recorded in *chosen*.
         """
-        node_ignored = set(node.get("ignored", []) or [])
+        node_ignored = {_normalize_whitespace(t) for t in (node.get("ignored", []) or [])}
         node_ignored_patterns = [
             re.compile(p["pattern"])
             for p in (node.get("ignoredPatterns", []) or [])
@@ -259,7 +264,7 @@ class FilterService:
         result: List[Span] = []
         for span in detected:
             token = span.text
-            if token in node_ignored or any(p.fullmatch(token) for p in node_ignored_patterns):
+            if _normalize_whitespace(token) in node_ignored or any(p.fullmatch(token) for p in node_ignored_patterns):
                 continue
 
             matched = None

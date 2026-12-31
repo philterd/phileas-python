@@ -278,3 +278,64 @@ def test_bloom_capacity_zero_safe():
     b = BloomFilter(capacity=0)
     b.add("x")
     assert "x" in b
+
+
+# ---------------------------------------------------------------------------
+# Whitespace between the words of a term (issue #225)
+# ---------------------------------------------------------------------------
+@pytest.mark.parametrize(
+    "separator",
+    [" ", "\n", "\r\n", "\t", "  ", "\u00a0", " \n "],
+)
+def test_multi_word_term_matches_any_whitespace_run(separator):
+    f = make_filter(["Blue Harrier"])
+    text = f"the Blue{separator}Harrier plan"
+    spans = f.detect(text)
+    assert len(spans) == 1
+    assert spans[0].text == f"Blue{separator}Harrier"
+    assert text[spans[0].character_start:spans[0].character_end] == spans[0].text
+
+
+@pytest.mark.parametrize("term", ["Blue  Harrier", "Blue\tHarrier", "Blue\nHarrier"])
+def test_term_written_with_extra_whitespace_is_found(term):
+    f = make_filter([term])
+    spans = f.detect("the Blue Harrier plan")
+    assert [s.text for s in spans] == ["Blue Harrier"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["the Blue, Harrier plan", "the Blue - Harrier plan", "BlueHarrier"],
+)
+def test_words_with_punctuation_between_them_are_not_matched(text):
+    f = make_filter(["Blue Harrier"])
+    assert f.detect(text) == []
+
+
+def test_single_word_and_punctuation_terms_unchanged():
+    f = make_filter(["Harrier", "top-secret"])
+    spans = f.detect("the\nHarrier plan is top-secret today")
+    assert [s.text for s in spans] == ["Harrier", "top-secret"]
+
+
+def test_ignored_term_with_line_break_is_kept():
+    from phileas.policy.policy import Policy
+    from phileas.services.filter_service import FilterService
+
+    policy = Policy.from_dict(
+        {
+            "name": "t",
+            "identifiers": {
+                "dictionaries": [
+                    {
+                        "classification": "org",
+                        "terms": ["Blue Harrier"],
+                        "ignored": ["Blue Harrier"],
+                        "customFilterStrategies": [{"strategy": "REDACT"}],
+                    }
+                ]
+            },
+        }
+    )
+    result = FilterService().filter(policy, "ctx", "doc", "the Blue\nHarrier plan")
+    assert "Blue\nHarrier" in result.filtered_text

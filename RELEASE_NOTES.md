@@ -4,6 +4,8 @@ Notable changes to the `phileas-redact` package, most recent first.
 
 ## Unreleased
 
+* A dictionary term of several words is now found when a line break, tab, extra space, or non-breaking space separates its words in the text, as in Phileas (Java) and Phileas (.NET). Before, `Blue\nHarrier` was left readable when the term was `Blue Harrier`; it is now redacted, with the span covering the line break. A term written in the policy with extra whitespace between its words is found too, and an ignored term is ignored in these forms. Words with punctuation between them, such as `Blue, Harrier`, are still not matched. (issue #225)
+
 * `CRYPTO_REPLACE` and `FPE_ENCRYPT_REPLACE` now encrypt the value, in the same format as Phileas (Java), so it can be decrypted with the key. In 1.1.0, both wrote a marker that could not be reversed. With `FPE_ENCRYPT_REPLACE`, `123-45-6789` was replaced by `{{{FPE-ENCRYPTED-ssn}}}`, and is now replaced by a value such as `062-69-7496`. Both need the new `crypto` extra: `pip install "phileas-redact[crypto]"`. (issue #69)
 * A policy that uses `CRYPTO_REPLACE` or `FPE_ENCRYPT_REPLACE` without a valid key now raises `ValueError`. In 1.1.0, it wrote the marker.
 * A policy's `crypto` and `fpe` objects are kept when it is loaded and saved, and their values can name an environment variable as `env:NAME`.
