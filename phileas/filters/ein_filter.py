@@ -14,9 +14,11 @@
 """
 US Employer Identification Number (EIN), the federal tax ID.
 
-Only the hyphenated ``NN-NNNNNNN`` form is matched; a bare nine-digit run is left
-to SSN. The hyphen position is the distinction: EIN after the second digit, SSN
-after the third and fifth.
+The hyphenated ``NN-NNNNNNN`` form is always matched. The spaced
+``NN NNNNNNN`` form and a bare nine-digit run are matched only when an EIN cue
+word is right before the number, since without one a bare run is
+indistinguishable from an SSN. The hyphen position is the distinction: EIN
+after the second digit, SSN after the third and fifth.
 """
 
 from __future__ import annotations
@@ -36,6 +38,17 @@ _PATTERNS = [
     # identifier, not an EIN (philterd/phileas#343).
     re.compile(r"(?<![\w-])\d{2}-\d{7}(?![\w-])"),
 ]
+
+# The cue words that make a spaced or unseparated number an EIN, the same list
+# as Phileas (Java) and phileas-dotnet. The cue sits right before the number,
+# with only an optional "number"/"is" and separators such as ":" or "#" between
+# them, so "SSN 821234567" is not claimed here and stays an SSN.
+_CUE_PATTERN = re.compile(
+    r"\b(?:employer\s+identification\s+number|ein|fein|tax\s+id|tin)\b"
+    r"(?:\s+number)?(?:\s+is)?[\s:#=-]*"
+    r"(?P<number>\d{2} \d{7}|\d{9})(?![\w-])",
+    re.IGNORECASE,
+)
 
 
 # Prefixes the IRS issues, per "How EINs are Assigned and Valid EIN Prefixes".
@@ -62,6 +75,21 @@ class EINFilter(BaseFilter):
 
     def detect(self, text: str, context: str = "default") -> List[Span]:
         spans = self._detect_patterns(_PATTERNS, text, context, confidence=_CONFIDENCE)
+        for match in _CUE_PATTERN.finditer(text):
+            spans.append(
+                Span(
+                    character_start=match.start("number"),
+                    character_end=match.end("number"),
+                    filter_type=self.filter_type,
+                    context=context,
+                    confidence=_CONFIDENCE,
+                    text=match.group("number"),
+                    replacement="",
+                    ignored=False,
+                    classification="",
+                )
+            )
+        spans.sort(key=lambda s: s.character_start)
         # A per-filter option on the policy node.
         if not self.config.get("onlyValidPrefixes", False):
             return spans
