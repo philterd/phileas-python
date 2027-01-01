@@ -58,6 +58,7 @@ class FilterType:
     PASSPORT_NUMBER = "passport-number"
     PH_EYE = "ph-eye"
     DICTIONARY = "dictionary"
+    CUSTOM_DICTIONARY = "custom-dictionary"
     PATTERN = "pattern"
 
 

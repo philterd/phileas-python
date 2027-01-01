@@ -326,7 +326,7 @@ class TestPolicyIgnoredOverlap:
                       "customFilterStrategies": _REDACT}
         r = run({"dictionaries": [dictionary]}, "From New York City to New York.",
                 policy_extra={"ignored": [{"terms": ["New York City"]}]})
-        assert r.filtered_text == "From New York City to {{{REDACTED-city}}}."
+        assert r.filtered_text == "From New York City to {{{REDACTED-custom-dictionary}}}."
 
 
 _TEXT = "abcdefghijklmnopqrstuvwxyz"
@@ -557,13 +557,13 @@ class TestCombinedSections:
                               "customFilterStrategies": [{"strategy": "REDACT"}]}],
         }
         r = run(identifiers, "Acme mailed a@b.com about MRN-123456.")
-        assert "{{{REDACTED-org}}}" in r.filtered_text
+        assert "{{{REDACTED-custom-dictionary}}}" in r.filtered_text
         assert "{{{REDACTED-email-address}}}" in r.filtered_text
         assert "[MRN]" in r.filtered_text
         assert "Acme" not in r.filtered_text
         assert "a@b.com" not in r.filtered_text
         assert "MRN-123456" not in r.filtered_text
-        assert sorted(s.filter_type for s in r.spans) == ["MRN", "email-address", "org"]
+        assert sorted(s.filter_type for s in r.spans) == ["MRN", "custom-dictionary", "email-address"]
 
     def test_two_custom_identifiers_distinct_classifications(self):
         identifiers = {

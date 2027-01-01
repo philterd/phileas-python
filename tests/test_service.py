@@ -145,7 +145,7 @@ class TestCustomSections:
                                    "customFilterStrategies": [{"strategy": "REDACT"}]}]},
                 "Acme is here.")
         assert "Acme" not in r.filtered_text
-        assert "{{{REDACTED-org}}}" in r.filtered_text
+        assert "{{{REDACTED-custom-dictionary}}}" in r.filtered_text
 
     def test_custom_identifier(self):
         r = run({"identifiers": [{"classification": "MRN", "pattern": r"MRN-\d{6}",

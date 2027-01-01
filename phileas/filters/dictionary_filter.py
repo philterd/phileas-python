@@ -72,8 +72,7 @@ class DictionaryFilter(BaseFilter):
 
     def __init__(self, config=None):
         config = config or {}
-        filter_type = config.get("classification") or FilterType.DICTIONARY
-        super().__init__(filter_type, config)
+        super().__init__(FilterType.CUSTOM_DICTIONARY, config)
         # The label (%l) is the classification, empty when there is none, as in Phileas (Java).
         self._classification = config.get("classification") or ""
 

@@ -68,7 +68,8 @@ class TestDictionaryFilter:
         spans = f.detect("Acme and Globex and Initech.")
         found = {s.text for s in spans}
         assert found == {"Acme", "Globex"}
-        assert all(s.filter_type == "names" for s in spans)
+        assert all(s.filter_type == "custom-dictionary" for s in spans)
+        assert all(s.classification == "names" for s in spans)
 
     def test_empty_terms(self):
         assert DictionaryFilter({"terms": []}).detect("anything") == []
