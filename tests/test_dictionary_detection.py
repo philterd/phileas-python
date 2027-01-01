@@ -176,24 +176,27 @@ def test_none_terms_value_no_spans():
 # ---------------------------------------------------------------------------
 # filter_type equals the classification
 # ---------------------------------------------------------------------------
-def test_filter_type_equals_classification():
+def test_filter_type_is_custom_dictionary():
     f = make_filter(["apple"])
     spans = f.detect("apple")
     assert len(spans) == 1
-    assert spans[0].filter_type == "org"
-    assert f.filter_type == "org"
+    assert spans[0].filter_type == "custom-dictionary"
+    assert spans[0].classification == "org"
+    assert f.filter_type == "custom-dictionary"
 
 
-def test_custom_classification_used_as_filter_type():
+def test_custom_classification_kept_as_label():
     f = DictionaryFilter({"classification": "company-name", "terms": ["apple"]})
     spans = f.detect("apple")
-    assert spans[0].filter_type == "company-name"
+    assert spans[0].filter_type == "custom-dictionary"
+    assert spans[0].classification == "company-name"
 
 
 def test_default_classification_when_none():
-    # No classification -> falls back to the dictionary filter type.
+    # No classification -> filter_type is custom-dictionary and classification is empty.
     f = DictionaryFilter(None)
-    assert f.filter_type == "dictionary"
+    assert f.filter_type == "custom-dictionary"
+    assert f._classification == ""
 
 
 def test_default_construction_no_config():

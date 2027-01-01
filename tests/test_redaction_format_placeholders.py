@@ -68,7 +68,7 @@ def redact(strategies_field):
                 ]
             },
             "A zebra x",
-            "A [animal|animal|zebra] x",
+            "A [custom-dictionary|animal|zebra] x",
         ),
     ],
 )
@@ -136,7 +136,7 @@ def test_identifier_label_key_is_not_its_classification():
 
 
 def test_dictionary_without_classification_has_an_empty_label():
-    assert run(dictionary(), "A zebra x") == "A [dictionary||zebra] x"
+    assert run(dictionary(), "A zebra x") == "A [custom-dictionary||zebra] x"
 
 
 def test_placeholders_in_the_value_are_not_expanded():
