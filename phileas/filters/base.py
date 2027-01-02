@@ -48,6 +48,7 @@ class FilterType:
     VIN = "vin"
     BITCOIN_ADDRESS = "bitcoin-address"
     BANK_ROUTING_NUMBER = "bank-routing-number"
+    FINANCIAL_ACCOUNT = "financial-account"
     DATE = "date"
     MAC_ADDRESS = "mac-address"
     CURRENCY = "currency"

@@ -106,10 +106,10 @@ class TestSchemaValidation:
 
         return policy_schema.get_schema_dict()
 
-    def test_schema_version_is_1_4_0(self):
+    def test_schema_version_is_1_5_0(self):
         from phisql import policy_schema
 
-        assert policy_schema.SUPPORTED_SCHEMA_VERSION == "1.4.0"
+        assert policy_schema.SUPPORTED_SCHEMA_VERSION == "1.5.0"
 
     def test_colour_is_declared_on_the_strategy_definitions(self):
         defs = self._schema()["$defs"]
@@ -148,7 +148,6 @@ class TestSchemaValidation:
                 self._schema(),
             )
 
-    def test_base_strategy_definition_is_open(self):
-        # baseFilterStrategy sets no additionalProperties, so validating a colour
-        # there proves nothing on its own; the declaration check above is what counts.
-        assert "additionalProperties" not in self._schema()["$defs"]["baseFilterStrategy"]
+    def test_base_strategy_definition_is_closed(self):
+        # Since schema 1.5.0, so validating a colour there proves it is declared.
+        assert self._schema()["$defs"]["baseFilterStrategy"]["additionalProperties"] is False

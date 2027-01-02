@@ -401,6 +401,7 @@ print(ctx_svc.get("patient-123", "unknown@example.com"))   # None
 | `vin` | `vinFilterStrategies` |
 | `bitcoinAddress` | `bitcoinFilterStrategies` |
 | `bankRoutingNumber` | `bankRoutingNumberFilterStrategies` |
+| `financialAccount` | `financialAccountFilterStrategies` |
 | `date` | `dateFilterStrategies` |
 | `macAddress` | `macAddressFilterStrategies` |
 | `currency` | `currencyFilterStrategies` |

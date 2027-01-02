@@ -126,8 +126,7 @@ class TestSchema:
         jsonschema = pytest.importorskip("jsonschema")
         from phisql import policy_schema
 
-        document = {"config": {"analysis": {"spanDisambiguation": False,
-                                            "identification": True}},
+        document = {"config": {"analysis": {"spanDisambiguation": False}},
                     "identifiers": IDENTIFIERS}
         jsonschema.validate(document, policy_schema.get_schema_dict())
 

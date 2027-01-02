@@ -14,9 +14,10 @@
 
 from __future__ import annotations
 
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from dataclasses import dataclass, field, replace
-from typing import List, Optional, Tuple
+from itertools import accumulate
+from typing import FrozenSet, List, Optional, Tuple
 
 
 @dataclass
@@ -36,6 +37,10 @@ class Span:
     classification: str = ""
     # The span as its filter found it, when this one was trimmed where it overlapped another.
     trimmed_from: Optional["Span"] = field(default=None, repr=False, compare=False)
+    # The filter types this span gives way to where a span of one of them covers it whole.
+    yields_to: FrozenSet[str] = field(default=frozenset(), repr=False, compare=False)
+    # The filter types that give way to this span where it covers one of theirs whole.
+    outranks: FrozenSet[str] = field(default=frozenset(), repr=False, compare=False)
 
     def overlaps(self, other: "Span") -> bool:
         """Return True if this span overlaps with another span."""
@@ -77,11 +82,16 @@ class Span:
           and the later one is trimmed to the text the earlier does not cover. A trimmed
           span is a copy, with the original in ``trimmed_from``.
 
+        Before any of this, a span gives way to one that covers it whole and is not ignored,
+        when that one's type is in its ``yields_to`` or its own type is in the other's
+        ``outranks``.
+
         *kinds* names the kind of each filter. Filters of one kind do not trim each other's
         spans; one span is kept, as for spans of one filter. By default each is its own kind.
 
         The result is sorted by start position. The given spans are not modified.
         """
+        spans_by_filter = Span._drop_yielding_spans(spans_by_filter)
         filter_of = {id(span): index for index, spans in enumerate(spans_by_filter) for span in spans}
         kind_of = {key: kinds[index] if kinds else index for key, index in filter_of.items()}
         spans = [span for spans in spans_by_filter for span in spans]
@@ -138,6 +148,43 @@ class Span:
         resolved_index = _DisjointSpans(resolved)
         resolved += [span for span in ignored if not resolved_index.overlapping(span)]
         return sorted(resolved, key=lambda s: s.character_start)
+
+    @staticmethod
+    def _drop_yielding_spans(spans_by_filter: List[List["Span"]]) -> List[List["Span"]]:
+        """The spans without those that give way to another by ``yields_to`` or ``outranks``."""
+        ranking = [span for spans in spans_by_filter for span in spans if span.yields_to or span.outranks]
+        if not ranking:
+            return spans_by_filter
+
+        by_start = sorted((span for spans in spans_by_filter for span in spans), key=lambda s: s.character_start)
+        starts = [span.character_start for span in by_start]
+        # For each span, the furthest end of it and the spans before it.
+        furthest_ends = list(accumulate((span.character_end for span in by_start), max))
+
+        dropped = set()
+        for span in ranking:
+            overlapping = []
+            index = bisect_left(starts, span.character_end) - 1
+            while index >= 0 and furthest_ends[index] > span.character_start:
+                if by_start[index] is not span and by_start[index].overlaps(span):
+                    overlapping.append(by_start[index])
+                index -= 1
+
+            if any(
+                not other.ignored and other.filter_type in span.yields_to and other._covers(span)
+                for other in overlapping
+            ):
+                # A span that gives way outranks nothing, so the value is not left in the text.
+                dropped.add(id(span))
+            elif not span.ignored:
+                dropped.update(
+                    id(other) for other in overlapping if other.filter_type in span.outranks and span._covers(other)
+                )
+
+        return [[span for span in spans if id(span) not in dropped] for spans in spans_by_filter]
+
+    def _covers(self, other: "Span") -> bool:
+        return self.character_start <= other.character_start and self.character_end >= other.character_end
 
     def _trim_start(self, start: int, text: str) -> Optional["Span"]:
         """Return a copy that starts at the first non-whitespace character from *start*,

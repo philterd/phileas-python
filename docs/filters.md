@@ -18,6 +18,7 @@ The table below lists every supported filter, the policy key used to enable it, 
 | `vin` | `vin` | `1HGBH41JXMN109186` |
 | `bitcoinAddress` | `bitcoin-address` | `1A1zP1eP5QGefi2DMPTfTL5SLmv7Divf…` |
 | `bankRoutingNumber` | `bank-routing-number` | `021000021` |
+| `financialAccount` | `financial-account` | `884122107` in `Account 884122107`, `8841 22107` in `Loan No. 8841 22107` |
 | `date` | `date` | `01/15/1990`, `January 15, 1990`, `Sep 10, 1950`, `1990-01-15` |
 | `macAddress` | `mac-address` | `00:1A:2B:3C:4D:5E`, `00-1A-2B-3C-4D-5E` |
 | `currency` | `currency` | `$1,234.56`, `$99.99` |
@@ -38,7 +39,7 @@ Each span carries a confidence, which a strategy `condition` can test (`confiden
 |---|---|
 | `1.0` | `dictionaries` |
 | `0.95` | `bankRoutingNumber`, `ein` |
-| `0.9` | `age`, `bitcoinAddress`, `creditCard`, `emailAddress`, `ibanCode`, custom `identifiers`, `ipAddress`, `macAddress`, `ssn` (lower when written [one digit to a box](#one-digit-to-a-box)), `vin`, and UPS and USPS `trackingNumber` |
+| `0.9` | `age`, `bitcoinAddress`, `creditCard`, `emailAddress`, `financialAccount`, `ibanCode`, custom `identifiers`, `ipAddress`, `macAddress`, `ssn` (lower when written [one digit to a box](#one-digit-to-a-box)), `vin`, and UPS and USPS `trackingNumber` |
 | `0.85` | `streetAddress` |
 | `0.8` | `currency`, `url` |
 | `0.75` | `date`, FedEx `trackingNumber`, and a `passportNumber` of a letter and 8 digits |
@@ -316,6 +317,56 @@ Detects US ABA bank routing numbers (9-digit numbers).
     }
 }
 ```
+
+---
+
+## financialAccount
+
+Detects bank, brokerage, and loan account numbers. They have no common format, so a number is detected only when it follows a cue word. By default a number is 6 to 17 digits, with at most one space or hyphen between two digits, such as `884122107`, `8841-22107`, or `8841 22107`.
+
+```python
+"identifiers": {
+    "financialAccount": {
+        "cueWords": ["Escrow"],
+        "financialAccountFilterStrategies": [{"strategy": "LAST_4"}]
+    }
+}
+```
+
+An account number with letters in it, or with no cue word before it, is not detected by default. The filter cannot tell a bank account from another kind, so a utility account number after `Account` is detected too.
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `cueWords` | array of strings | `[]` | Cue words, added to the default ones |
+| `defaultCueWords` | bool | `true` | Whether the default cue words are used. `false` requires at least one entry in `cueWords`, or a `ValueError` is raised |
+| `windowSize` | int | `5` | The number of tokens before a number in which a cue word must appear |
+| `patterns` | array of strings | `[]` | Regular expressions for the number. When set, they replace the default pattern |
+
+The default cue words are `account`, `acct`, `a/c`, `loan no.`, `loan number`, and `loan #`. Cue words match case-insensitively as whole words, and one of several words matches as a phrase. Punctuation may follow a cue word, as in `Account:` or `Acct#`, and punctuation that ends one is optional in the text. `Account No.` and `Acct. #` need no entry of their own.
+
+### Several numbers in a row
+
+Digits joined by single spaces or hyphens after a cue word can be more than one number. The default pattern divides them, and matches of `patterns` are not divided:
+
+- A credit card number, IBAN, or bank routing number is set apart when its filter is enabled. With `bankRoutingNumber`, `Account 111000025 884122107` is a routing number and an account number. A number is not set apart when that would leave 1 to 5 digits beside it, so `account 111000025-01` is one account number.
+- When the other digits add up to more than 17, each account number is as many whole groups of digits as fit, so `account 884122107 5551234567` is two account numbers.
+- Fewer than 6 digits left at the end are part of the number before them, even past 17 digits, so `account 884122107 555-123-4567` is one value. Fewer than 6 digits at the start are part of the number after them.
+- A single group of more than 17 digits is not detected.
+- A first or last group is left out when it is part of an amount of money or a value with letters in it, or, when it has fewer than 6 digits, of a date, time, or decimal. In `account 884122107 12/27`, the value is `884122107`.
+
+A number right after an account number, such as a house number, can become part of it, and `LAST_4` then keeps the last four characters of the whole value.
+
+### Overlaps with other filters
+
+A credit card number, IBAN, or bank routing number that covers the whole account number takes priority over it. So does an SSN, EIN, phone number, date, or ZIP+4 code written with its usual groups of digits, so in `Account holder SSN 123-45-6789` the value is an SSN. Written any other way, a value after a cue word is an account number, even when one of those filters also finds it, as in `ACCOUNT 884122107` or `Account 8032 0559 10`. A value that is ignored does not take priority.
+
+!!! warning "An SSN can be redacted as an account number"
+    An SSN after an account cue word can get the account number's strategy instead of the SSN's. With `LAST_4`, its last four digits then stay in the text. This happens when:
+
+    - the SSN has no separators or is written one digit to a box, even with its own label, as in `Account holder SSN 123456789`
+    - the SSN is joined to an account number by one space or hyphen, as in `Account 884122107 123-45-6789`
+
+    A phone number or date joined to an account number is treated the same way. If your text can have these forms, use a strategy that keeps no digits, such as `REDACT`, for `financialAccount`.
 
 ---
 

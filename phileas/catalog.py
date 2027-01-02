@@ -103,6 +103,7 @@ class PhileasCatalog:
         self._strategy_by_enum: Dict[str, Strategy] = {}
         self._entity_by_name: Dict[str, EntityType] = {}
         self._entity_by_field: Dict[str, EntityType] = {}
+        self._default_cue_words: Optional[Dict[str, tuple]] = None
 
         for keyword in _enumerate_strategy_keywords():
             strategy = self._phisql.get_strategy(keyword)
@@ -136,6 +137,23 @@ class PhileasCatalog:
     def entity_for_field(self, phileas_field: str) -> Optional[EntityType]:
         """Returns the entity type whose ``identifiers`` field is *phileas_field*."""
         return self._entity_by_field.get(phileas_field)
+
+    def default_cue_words(self, name: str) -> tuple:
+        """Returns the cue words the entity's filter looks for by default, or an empty tuple.
+
+        ``phisql.EntityType`` does not have them, so they are read from the catalog YAML.
+        """
+        if self._default_cue_words is None:
+            import yaml
+
+            from phisql import _paths
+
+            with (_paths.catalog_dir() / "entity-types.yaml").open(encoding="utf-8") as fh:
+                root = yaml.safe_load(fh)
+            self._default_cue_words = {
+                item["name"]: tuple(item.get("default_cue_words") or ()) for item in root["entities"]
+            }
+        return self._default_cue_words.get(name, ())
 
     # --- Strategy (action) lookups -------------------------------------------
 

@@ -29,6 +29,8 @@ import re
 from itertools import chain
 from typing import Dict, List, Tuple, Type
 
+from phisql.catalog import EntityType
+
 from phileas.actions import DocumentState
 from phileas.catalog import get_catalog
 from phileas.models.filter_result import FilterResult
@@ -49,6 +51,7 @@ from phileas.filters.zip_code_filter import ZipCodeFilter
 from phileas.filters.vin_filter import VINFilter
 from phileas.filters.bitcoin_address_filter import BitcoinAddressFilter
 from phileas.filters.bank_routing_number_filter import BankRoutingNumberFilter
+from phileas.filters.financial_account_filter import VALIDATED_TYPES, FinancialAccountFilter
 from phileas.filters.date_filter import DateFilter
 from phileas.filters.mac_address_filter import MACAddressFilter
 from phileas.filters.currency_filter import CurrencyFilter
@@ -79,6 +82,7 @@ _BUILTIN_FILTERS: List[Tuple[Type[BaseFilter], str]] = [
     (VINFilter, "VIN"),
     (BitcoinAddressFilter, "BITCOIN_ADDRESS"),
     (BankRoutingNumberFilter, "BANK_ROUTING_NUMBER"),
+    (FinancialAccountFilter, "FINANCIAL_ACCOUNT"),
     (DateFilter, "DATE"),
     (MACAddressFilter, "MAC_ADDRESS"),
     (CurrencyFilter, "CURRENCY"),
@@ -136,16 +140,10 @@ class FilterService:
         chosen: Dict[int, Strategy] = {}
 
         # Built-in entity filters (catalog-driven field resolution).
-        for filter_cls, entity_name in _BUILTIN_FILTERS:
-            entity = self._catalog.get_entity(entity_name)
-            if entity is None:
-                continue
-            node = identifiers.get(entity.phileas_field)
-            if not isinstance(node, dict) or node.get("enabled", True) is False:
-                continue
+        for detector, entity, node in self._builtin_filters(identifiers):
             strategies = self._strategies(_strategies_node(node, entity), policy)
-            detected = filter_cls(node).detect(text, context)
-            kinds.append(entity_name)
+            detected = detector.detect(text, context)
+            kinds.append(entity.name)
             detected_spans.append(self._apply_strategies(detected, strategies, node, context, document, chosen))
 
         # Custom identifiers, dictionaries, and ph-eyes (list-valued sections).
@@ -187,6 +185,23 @@ class FilterService:
             review_sampled=review_sampled,
         )
 
+    def _builtin_filters(self, identifiers: dict) -> List[Tuple[BaseFilter, EntityType, dict]]:
+        """The policy's enabled built-in filters, each with its catalog entity and policy node."""
+        enabled = []
+        for filter_cls, entity_name in _BUILTIN_FILTERS:
+            entity = self._catalog.get_entity(entity_name)
+            node = identifiers.get(entity.phileas_field) if entity is not None else None
+            if isinstance(node, dict) and node.get("enabled", True) is not False:
+                enabled.append((filter_cls, entity, node))
+
+        filters = {cls: cls(node) for cls, _, node in enabled if cls is not FinancialAccountFilter}
+        # It sets apart the numbers that some of the other filters find.
+        validated = [f for f in filters.values() if f.filter_type in VALIDATED_TYPES]
+        return [
+            (filters[cls] if cls in filters else FinancialAccountFilter(node, validated), entity, node)
+            for cls, entity, node in enabled
+        ]
+
     def _strategies(self, raw, policy: Policy) -> List[Strategy]:
         generators = getattr(policy, "generators", None) or None
         contains_pii = None
@@ -213,14 +228,8 @@ class FilterService:
         identifiers = policy.identifiers or {}
         spans: List[Span] = []
 
-        for filter_cls, entity_name in _BUILTIN_FILTERS:
-            entity = self._catalog.get_entity(entity_name)
-            if entity is None:
-                continue
-            node = identifiers.get(entity.phileas_field)
-            if not isinstance(node, dict) or node.get("enabled", True) is False:
-                continue
-            spans.extend(filter_cls(node).detect(text, "rescan"))
+        for detector, entity, node in self._builtin_filters(identifiers):
+            spans.extend(detector.detect(text, "rescan"))
 
         for field, filter_cls, _ in _CUSTOM_SECTIONS:
             # ph-eye calls a model over the network; a validation pass stays local.

@@ -27,6 +27,7 @@ from phileas.filters.dictionary_filter import DictionaryFilter
 from phileas.filters.drivers_license_filter import DriversLicenseFilter
 from phileas.filters.ein_filter import EINFilter
 from phileas.filters.email_address_filter import EmailAddressFilter
+from phileas.filters.financial_account_filter import FinancialAccountFilter
 from phileas.filters.iban_code_filter import IBANCodeFilter
 from phileas.filters.ip_address_filter import IPAddressFilter
 from phileas.filters.mac_address_filter import MACAddressFilter
@@ -69,6 +70,11 @@ CASES = [
     (VINFilter, "1HGCM82633A004352", 0.9),
     (ZipCodeFilter, "21201", 0.5),
 ]
+
+
+def test_financial_account_confidence():
+    spans = FinancialAccountFilter().detect("Account 884122107")
+    assert [(s.text, s.confidence) for s in spans] == [("884122107", 0.9)]
 
 
 @pytest.mark.parametrize("filter_class,value,confidence", CASES)

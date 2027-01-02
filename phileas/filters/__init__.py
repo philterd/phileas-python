@@ -25,6 +25,7 @@ from .zip_code_filter import ZipCodeFilter
 from .vin_filter import VINFilter
 from .bitcoin_address_filter import BitcoinAddressFilter
 from .bank_routing_number_filter import BankRoutingNumberFilter
+from .financial_account_filter import FinancialAccountFilter
 from .date_filter import DateFilter
 from .mac_address_filter import MACAddressFilter
 from .currency_filter import CurrencyFilter
@@ -41,7 +42,8 @@ __all__ = [
     "BaseFilter", "FilterType",
     "AgeFilter", "EmailAddressFilter", "CreditCardFilter", "SSNFilter", "EINFilter",
     "PhoneNumberFilter", "IPAddressFilter", "URLFilter", "ZipCodeFilter",
-    "VINFilter", "BitcoinAddressFilter", "BankRoutingNumberFilter", "DateFilter",
+    "VINFilter", "BitcoinAddressFilter", "BankRoutingNumberFilter",
+    "FinancialAccountFilter", "DateFilter",
     "MACAddressFilter", "CurrencyFilter", "StreetAddressFilter",
     "TrackingNumberFilter", "DriversLicenseFilter", "IBANCodeFilter",
     "PassportNumberFilter", "PhEyeFilter", "DictionaryFilter", "PatternFilter",

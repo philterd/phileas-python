@@ -48,6 +48,7 @@ print(result.filtered_text)
 | `vin` | `vin` | Vehicle Identification Numbers |
 | `bitcoinAddress` | `bitcoin-address` | Bitcoin addresses |
 | `bankRoutingNumber` | `bank-routing-number` | US ABA bank routing numbers |
+| `financialAccount` | `financial-account` | Bank, brokerage, and loan account numbers after a cue word |
 | `date` | `date` | Dates in common formats |
 | `macAddress` | `mac-address` | Network MAC addresses |
 | `currency` | `currency` | USD currency amounts |

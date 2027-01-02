@@ -27,6 +27,7 @@ from .zip_code_anonymization_service import ZipCodeAnonymizationService
 from .vin_anonymization_service import VINAnonymizationService
 from .bitcoin_address_anonymization_service import BitcoinAddressAnonymizationService
 from .bank_routing_number_anonymization_service import BankRoutingNumberAnonymizationService
+from .financial_account_anonymization_service import FinancialAccountAnonymizationService
 from .date_anonymization_service import DateAnonymizationService
 from .mac_address_anonymization_service import MACAddressAnonymizationService
 from .currency_anonymization_service import CurrencyAnonymizationService
@@ -50,6 +51,7 @@ _REGISTRY: dict[str, AbstractAnonymizationService] = {
     "vin": VINAnonymizationService(),
     "bitcoin-address": BitcoinAddressAnonymizationService(),
     "bank-routing-number": BankRoutingNumberAnonymizationService(),
+    "financial-account": FinancialAccountAnonymizationService(),
     "date": DateAnonymizationService(),
     "mac-address": MACAddressAnonymizationService(),
     "currency": CurrencyAnonymizationService(),
@@ -80,6 +82,7 @@ __all__ = [
     "VINAnonymizationService",
     "BitcoinAddressAnonymizationService",
     "BankRoutingNumberAnonymizationService",
+    "FinancialAccountAnonymizationService",
     "DateAnonymizationService",
     "MACAddressAnonymizationService",
     "CurrencyAnonymizationService",
